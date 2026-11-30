@@ -1,9 +1,13 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { NSEProvider } from '../data/providers/nse.provider.js';
+import { NseArchives } from '../data/providers/nse-archives.js';
 
 class FastNSE extends NSEProvider {
   constructor() {
-    super();
+    // Isolated archives: global fetch (stubbed per test), no disk cache.
+    const archives = new NseArchives((url) => fetch(url), null);
+    archives.retryDelayMs = 0;
+    super(archives);
     this.minRequestGapMs = 0;
     this.backoffMs = 0;
   }
@@ -108,5 +112,15 @@ describe('NSEProvider', () => {
     const p = new FastNSE();
     await p.initialize();
     await expect(p.getOptionChain('NIFTY')).rejects.toThrow(/refusing this connection.*DATA_PROVIDER=zerodha/s);
+  });
+
+  it('short-circuits the live API after a block so fallbacks answer fast', async () => {
+    const calls = mockFetch({ 'option-chain': () => json({}, 403), 'liveEquity-derivatives': () => json({}, 403) });
+    const p = new FastNSE();
+    await p.initialize();
+    await p.getOptionChain('NIFTY').catch(() => undefined);
+    const apiCallsAfterFirst = calls.filter((u) => u.includes('/api/')).length;
+    await p.getOptionChain('NIFTY').catch(() => undefined);
+    expect(calls.filter((u) => u.includes('/api/')).length).toBe(apiCallsAfterFirst);
   });
 });

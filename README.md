@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
   <img src="https://img.shields.io/badge/data-NSE_India-blue?style=flat-square" alt="NSE" />
   <img src="https://img.shields.io/badge/strategies-34+-ff6b6b?style=flat-square" alt="Strategies" />
-  <img src="https://img.shields.io/badge/tools-27+-ffd93d?style=flat-square" alt="Tools" />
+  <img src="https://img.shields.io/badge/tools-29-ffd93d?style=flat-square" alt="Tools" />
   <img src="https://img.shields.io/badge/24%2F7_Available-even_after_hours-brightgreen?style=flat-square" alt="24/7" />
   <img src="https://img.shields.io/badge/zero_external-trading_deps-2d3436?style=flat-square" alt="No external deps" />
 </p>
@@ -64,14 +64,16 @@
 
 ## 🕐 24/7 Availability — Works Even After Market Hours
 
-Most NSE tools and scrapers **break after 3:30 PM IST** because NSE takes down the option chain API. This MCP server uses a **dual-endpoint fallback architecture**:
+Most NSE scrapers break after market hours, after NSE API changes, or on networks NSE blocks (cloud servers, many VPNs). This server falls through four sources automatically:
 
-| Time | Data Source | What You Get |
-|:---|:---|:---|
-| **9:15 AM – 3:30 PM** (Market Open) | Primary NSE API | Full chain with IV, Greeks, change-in-OI, bid/ask |
-| **After 3:30 PM** (Market Closed) | Fallback derivatives API | Closing snapshot with OI, LTP, volume, strike prices |
+| # | Source | When it is used | What you get |
+|:-:|:---|:---|:---|
+| 1 | NSE `option-chain-v3` (+ `contract-info`) | Normal case | Live chain with IV, change-in-OI, bid/ask |
+| 2 | Legacy NSE option-chain API | If v3 fails | Same fields (kept for resilience) |
+| 3 | NSE live derivatives feed | If both fail | Snapshot with OI, LTP, volume |
+| 4 | **Official NSE F&O bhavcopy** (`nsearchives`) | NSE live API unreachable | Previous session's full chain: closing prices, OI, change in OI, volume, **IV solved from closing prices** |
 
-> **No configuration needed.** The fallback is automatic. You always get data, any time of day.
+> **No configuration needed.** Tier 4 works from any network, so the server always answers; the response says clearly when it is end-of-day data. If NSE blocks your IP, the server stops retrying the live API for 10 minutes so answers stay fast.
 
 ---
 
@@ -122,6 +124,14 @@ Most NSE tools and scrapers **break after 3:30 PM IST** because NSE takes down t
 | `market_status` | Is the NSE market currently open or closed? |
 | `lot_size` | Lot size for any F&O instrument |
 | `next_expiry` | Next weekly (NIFTY Tue / SENSEX Thu) or monthly expiry, holiday-adjusted |
+
+### 📜 Historical Data & Volatility — *official NSE archives*
+| Tool | Description |
+|:-----|:------------|
+| `get_price_history` | Daily OHLCV for any NSE index (NIFTY, BANKNIFTY, INDIAVIX …) or NSE stock, up to 250 sessions |
+| `historical_volatility` | HV 10/20/60-day, Parkinson HV, HV percentile, India VIX and **IV vs HV verdict** (are options cheap or expensive?) |
+
+`lot_size` also reads the current lot from the latest NSE F&O contract file, so it stays correct after NSE revisions.
 
 ### 🛡️ Risk Management
 | Tool | Description |
@@ -307,11 +317,27 @@ All **34** pre-built strategies, ready to deploy with live market prices:
 
 ---
 
+## 🧩 Using Alongside Other MCP Servers
+
+Every tool here is self-contained: NSE live data, NSE archives, analytics and strategy maths need no other server. It also runs alongside other market-data MCP servers in Claude Desktop (tool names don't collide), for example a cash-market NSE server for live gainers/losers and market breadth, or a broker server for your positions. Add each as its own entry under `mcpServers`:
+
+```json
+{
+  "mcpServers": {
+    "indian-options": { "command": "npx", "args": ["-y", "indian-option-mcp"] },
+    "another-market-server": { "command": "…", "args": ["…"] }
+  }
+}
+```
+
+---
+
 ## 🔌 Data Providers
 
 | Provider | API Key | Features | Speed |
 |:---------|:-------:|:---------|:-----:|
 | **NSE India** (default) | ❌ Not needed | Full option chains, OI, IV, volume, spot prices | ⚡ Fast |
+| **NSE Archives** (always on) | ❌ Not needed | End-of-day option chains, price history, lot sizes — works on every network | 💾 Cached on disk |
 | **Zerodha Kite** (optional) | ✅ Required | Full option chains, tick-level data, order book depth | ⚡⚡ Faster |
 
 ### NSE (Default — Zero Config)
@@ -356,6 +382,7 @@ cp .env.example .env
 | `INSTRUMENT_CACHE_TTL_HOURS` | `12` | Instrument master cache lifetime in hours |
 | `RISK_FREE_RATE` | `0.07` | Annual risk-free rate for Black-Scholes (7% = Indian 10Y bond) |
 | `LOG_LEVEL` | `info` | Logging verbosity — `debug`, `info`, `warn`, `error` |
+| `INDIAN_OPTION_MCP_CACHE_DIR` | `~/.cache/indian-option-mcp/nse-archives` | Where downloaded NSE archive files are kept (past files never change). `off` disables the disk cache |
 
 ---
 

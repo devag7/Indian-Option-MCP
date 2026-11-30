@@ -14,13 +14,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Session warm-up** — cookies are now collected from the home page *and* the option-chain page with a pinned User-Agent, as Akamai expects.
 - **Error messages** — failures list every attempt and say plainly when NSE is blocking the IP (cloud servers, VPNs), suggesting a residential network or the Zerodha provider.
 
+- **`market_overview` ATM IV** was shown 100× too high (NSE already reports IV in percent).
+- **Startup no longer fails when NSE blocks the network** — initialisation errors are logged and the archive fallback takes over.
+
+### Added — NSE archives integration
+- **Official NSE end-of-day archives** (`nsearchives.nseindia.com`) as a built-in data source. Unlike the live API they are not IP-blocked, so the server now answers from cloud servers, VPNs and after hours.
+- **EOD option-chain fallback** (tier 4) built from the F&O bhavcopy, with IV solved from closing prices; responses are labelled as end-of-day.
+- **`get_price_history`** — daily OHLCV for NSE indices (incl. India VIX) and stocks.
+- **`historical_volatility`** — HV 10/20/60, Parkinson HV, HV percentile, India VIX, ATM IV and an IV/HV verdict.
+- **Live lot sizes** — `lot_size` reads the current lot from the latest F&O bhavcopy, falling back to the bundled table.
+- **Index/equity quote fallback** — quotes fall back to the last archive close when the live API is unavailable.
+- **Circuit breaker** — after NSE refuses the IP, the live API is skipped for 10 minutes, so fallbacks answer in milliseconds instead of ~45 s of retries.
+- **Disk cache** for archive files (`INDIAN_OPTION_MCP_CACHE_DIR`), with retries for the CDN's 403 throttling and explicit reporting of any sessions that could not be downloaded (volatility skips returns across such gaps).
+
 ### Changed
 - `next_expiry` returns ISO date + weekday and explains when a weekly was requested for a monthly-only symbol.
 - `get_expiry_dates` reads the live contract list directly (one request instead of a full chain).
 - CI runs on Node 20, 22 and 24; release workflow skips npm publish when the version already exists and fails clearly when `NPM_TOKEN` is missing.
 
 ### Added
-- Tests for the expiry calendar and for the NSE provider (mocked `fetch`): 32 tests total.
+- Tests for the expiry calendar, NSE provider, archives, EOD chain and volatility engine (mocked `fetch`): 43 tests total.
 
 ## [1.1.0] - 2026-06-05
 

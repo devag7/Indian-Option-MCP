@@ -27,6 +27,14 @@ import { probabilityOfProfit, riskRewardRatio, kellyFraction, optimalPositionSiz
 
 // Constants
 import { getLotSize } from './data/constants/lot-sizes.js';
+import { nseArchives, archiveIndexName } from './data/providers/nse-archives.js';
+import {
+  closeToCloseVol,
+  parkinsonVol,
+  rollingVol,
+  percentileRank,
+  interpretIvHv,
+} from './engine/historical-volatility.js';
 import { getNextExpiry, getAllExpiries, hasWeeklyExpiry, isExpiryDay as checkExpiryDay } from './data/constants/expiry-calendar.js';
 import { INDICES, getIndexByTradingSymbol } from './data/constants/indices.js';
 
@@ -115,6 +123,7 @@ export function createServer(): McpServer {
         `📊 Option Chain: ${symbol} | Spot: ₹${formatNumber(spotPrice)}`,
         `📅 Expiry: ${filteredData[0]?.expiryDate || expiry || 'nearest'}`,
         `⏰ Last Updated: ${chain.timestamp}`,
+        ...(chain.dataNote ? [`ℹ️ ${chain.dataNote}`] : []),
         '',
         'CALLS                                    |  Strike  |                                    PUTS',
         'OI        Chg OI    Volume   IV%     LTP  |          |  LTP     IV%    Volume   Chg OI      OI',
@@ -794,7 +803,9 @@ export function createServer(): McpServer {
           const atmRow = chain.rows.reduce((closest, r) =>
             Math.abs(r.strikePrice - spot) < Math.abs(closest.strikePrice - spot) ? r : closest
           );
-          const atmIV = ((atmRow.CE?.impliedVolatility ?? 0) + (atmRow.PE?.impliedVolatility ?? 0)) / 2;
+          // NSE reports IV in percent; average only the legs that have one.
+          const ivs = [atmRow.CE?.impliedVolatility, atmRow.PE?.impliedVolatility].filter((v): v is number => !!v && v > 0);
+          const atmIV = ivs.length ? ivs.reduce((a, b) => a + b, 0) / ivs.length : 0;
 
           // PCR
           const totalCallOI = chain.rows.reduce((s, r) => s + (r.CE?.openInterest ?? 0), 0);
@@ -802,7 +813,7 @@ export function createServer(): McpServer {
           const pcr = totalCallOI > 0 ? totalPutOI / totalCallOI : 0;
 
           results.push(
-            `${idx}: ₹${formatNumber(spot)} | ATM IV: ${(atmIV * 100).toFixed(1)}% | PCR: ${pcr.toFixed(3)} | Lot: ${lotSize}`,
+            `${idx}: ₹${formatNumber(spot)} | ATM IV: ${atmIV ? atmIV.toFixed(1) + '%' : 'n/a'} | PCR: ${pcr.toFixed(3)} | Lot: ${lotSize}`,
           );
         } catch {
           results.push(`${idx}: Data unavailable`);
@@ -835,9 +846,20 @@ export function createServer(): McpServer {
       symbol: z.string().describe('NSE F&O symbol, e.g. NIFTY (65), BANKNIFTY (30), RELIANCE, TATASTEEL'),
     },
     async ({ symbol }) => {
-      const size = getLotSize(symbol.toUpperCase());
+      const sym = symbol.toUpperCase();
+      try {
+        const live = await nseArchives.getLotSize(sym);
+        if (live) {
+          return {
+            content: [{ type: 'text' as const, text: `Lot size for ${sym}: ${live.lotSize} shares per lot (NSE F&O bhavcopy, ${live.asOf})` }],
+          };
+        }
+      } catch (err) {
+        console.error(`[lot_size] archive lookup failed: ${err instanceof Error ? err.message : err}`);
+      }
+      const size = getLotSize(sym);
       return {
-        content: [{ type: 'text' as const, text: `Lot size for ${symbol.toUpperCase()}: ${size} shares per lot` }],
+        content: [{ type: 'text' as const, text: `Lot size for ${sym}: ${size} shares per lot (bundled table — could not confirm against today's NSE contract file)` }],
       };
     }
   );
@@ -862,6 +884,103 @@ export function createServer(): McpServer {
         lines.push(`Note: ${sym} has no weekly contracts (only NIFTY on NSE and SENSEX on BSE do), so the monthly expiry is shown.`);
       }
       lines.push('Computed from exchange rules and the bundled holiday calendar; get_expiry_dates returns the live NSE list.');
+      return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
+    }
+  );
+
+  // ════════════════════════════════════════════════════════════
+  // NSE MARKET DATA (official end-of-day archives — work from any network)
+  // ════════════════════════════════════════════════════════════
+
+  server.tool(
+    'get_price_history',
+    'Get daily OHLCV price history for an NSE index (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50, INDIAVIX) or any NSE-listed stock, from the official NSE end-of-day archives (bhavcopy). Use for trend context, support/resistance, recent range, or to feed volatility analysis. Works after hours and from networks where the live NSE API is blocked.',
+    {
+      symbol: z.string().describe('Index (NIFTY, BANKNIFTY, INDIAVIX …) or NSE equity symbol (RELIANCE, TCS …)'),
+      days: z.number().int().min(1).max(250).optional().describe('Number of trading sessions to return (default 20, max 250)'),
+    },
+    async ({ symbol, days }) => {
+      const n = days ?? 20;
+      const { bars, gaps } = await nseArchives.getDailyBarsWithGaps(symbol, n);
+      const first = bars[0]!;
+      const last = bars[bars.length - 1]!;
+      const hi = Math.max(...bars.map((b) => b.high));
+      const lo = Math.min(...bars.map((b) => b.low));
+      const chg = ((last.close - first.open) / first.open) * 100;
+      const lines = [
+        `📈 ${symbol.toUpperCase()} — last ${bars.length} sessions (NSE end-of-day archives)`,
+        `Range: ${formatNumber(lo)} – ${formatNumber(hi)} | Change over period: ${chg >= 0 ? '+' : ''}${chg.toFixed(2)}% | Last close ${formatNumber(last.close)} on ${last.date}`,
+        '',
+        'Date         Open        High        Low         Close       Volume',
+        '-'.repeat(72),
+        ...(gaps.length ? [`⚠️ Could not download ${gaps.length} session(s): ${gaps.join(', ')} (NSE archive throttling — retry later).`, ''] : []),
+        ...bars.map((b) =>
+          `${b.date}  ${b.open.toFixed(2).padStart(10)}  ${b.high.toFixed(2).padStart(10)}  ${b.low.toFixed(2).padStart(10)}  ${b.close.toFixed(2).padStart(10)}  ${b.volume ? formatLargeNumber(b.volume).padStart(10) : '         -'}`,
+        ),
+      ];
+      return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
+    }
+  );
+
+  server.tool(
+    'historical_volatility',
+    'Compare implied volatility with realised (historical) volatility for an Indian index or F&O stock — the key test for whether options are cheap or expensive. Returns close-to-close HV (10/20/60-day), Parkinson HV, where current HV sits in its 1-year range, current ATM IV, the IV/HV ratio with interpretation, and India VIX for indices. Use before choosing between premium-selling and premium-buying strategies.',
+    {
+      symbol: z.string().describe('NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY or an F&O stock like RELIANCE'),
+      window: z.number().int().min(5).max(120).optional().describe('Main HV look-back in trading days (default 20)'),
+    },
+    async ({ symbol, window }) => {
+      const sym = symbol.toUpperCase();
+      const w = window ?? 20;
+      // Indices: ~1 year (small files). Stocks: ~3 months, since each equity
+      // bhavcopy is ~200 KB and covers every listed stock.
+      const sessions = archiveIndexName(sym) ? 252 : 70;
+      const { bars, gaps } = await nseArchives.getDailyBarsWithGaps(sym, sessions);
+      const pct = (v: number | null) => (v === null ? 'n/a' : `${(v * 100).toFixed(1)}%`);
+
+      const hvMain = closeToCloseVol(bars, w);
+      const series = rollingVol(bars, w);
+      const rank = hvMain !== null ? percentileRank(series, hvMain) : null;
+
+      const lines = [
+        `📉 Volatility check: ${sym} (as of ${bars[bars.length - 1]!.date}, ${bars.length} sessions of history)`,
+        '',
+        `Realised volatility (annualised):`,
+        `  HV 10-day:            ${pct(closeToCloseVol(bars, 10))}`,
+        `  HV ${String(w).padEnd(2)}-day:            ${pct(hvMain)}${rank !== null ? `  (${rank.toFixed(0)}th percentile of the last ${bars.length} sessions)` : ''}`,
+        `  HV 60-day:            ${pct(closeToCloseVol(bars, 60))}`,
+        `  Parkinson ${w}-day:     ${pct(parkinsonVol(bars, w))}  (uses intraday range)`,
+        ...(gaps.length
+          ? [`  ⚠️ ${gaps.length} session(s) could not be downloaded (${gaps.slice(0, 5).join(', ')}${gaps.length > 5 ? ' …' : ''}); figures spanning them are less reliable.`]
+          : []),
+      ];
+
+      if (archiveIndexName(sym) && sym !== 'INDIAVIX') {
+        try {
+          const vix = await nseArchives.getDailyBars('INDIAVIX', 1);
+          lines.push(`  India VIX:            ${vix[0]!.close.toFixed(2)} (30-day implied vol of NIFTY)`);
+        } catch { /* optional */ }
+      }
+
+      try {
+        const chain = await getChain(sym);
+        const spot = chain.underlyingValue;
+        const atm = chain.rows.reduce((best, r) =>
+          Math.abs(r.strikePrice - spot) < Math.abs(best.strikePrice - spot) ? r : best);
+        const ivs = [atm.CE?.impliedVolatility, atm.PE?.impliedVolatility].filter((v): v is number => !!v && v > 0);
+        if (ivs.length && hvMain) {
+          const iv = ivs.reduce((a, b) => a + b, 0) / ivs.length / 100;
+          lines.push(
+            '',
+            `Implied volatility (ATM ${atm.strikePrice}, expiry ${chain.expiryDate}${chain.source === 'eod' ? ', end-of-day' : ''}): ${pct(iv)}`,
+            `IV / HV${w}: ${(iv / hvMain).toFixed(2)}`,
+            interpretIvHv(iv, hvMain),
+          );
+        }
+      } catch (err) {
+        lines.push('', `ATM IV unavailable: ${err instanceof Error ? err.message : String(err)}`);
+      }
+
       return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
     }
   );
