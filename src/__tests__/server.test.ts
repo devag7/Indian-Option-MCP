@@ -12,3 +12,12 @@ describe('MCP Server', () => {
     expect(server).toBeDefined();
   });
 });
+
+describe('version', () => {
+  it('server version matches package.json', async () => {
+    const { readFileSync } = await import('node:fs');
+    const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+    const src = readFileSync(new URL('../server.ts', import.meta.url), 'utf8');
+    expect(src).toContain(`version: '${pkg.version}'`);
+  });
+});

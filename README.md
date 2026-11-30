@@ -121,7 +121,7 @@ Most NSE tools and scrapers **break after 3:30 PM IST** because NSE takes down t
 | `market_overview` | NIFTY & BANKNIFTY snapshot — spot, ATM IV, PCR, lot size |
 | `market_status` | Is the NSE market currently open or closed? |
 | `lot_size` | Lot size for any F&O instrument |
-| `next_expiry` | Next weekly/monthly expiry date |
+| `next_expiry` | Next weekly (NIFTY Tue / SENSEX Thu) or monthly expiry, holiday-adjusted |
 
 ### 🛡️ Risk Management
 | Tool | Description |
@@ -378,7 +378,7 @@ indian-option-mcp/
 │   │   │   ├── memory-cache.ts     # TTL-based in-memory cache
 │   │   │   └── instrument-cache.ts # Long-lived instrument master cache
 │   │   ├── constants/
-│   │   │   ├── lot-sizes.ts        # F&O lot sizes (NIFTY=75, BANKNIFTY=30, etc.)
+│   │   │   ├── lot-sizes.ts        # F&O lot sizes (NIFTY=65, BANKNIFTY=30, etc.)
 │   │   │   ├── expiry-calendar.ts  # Expiry date calculations
 │   │   │   └── indices.ts          # Index metadata & strike intervals
 │   │   └── models/

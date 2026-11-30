@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.2.0] - 2026-11-30
+
+### Fixed
+- **Live data unavailable (#2)** — NSE retired `/api/option-chain-indices` and `/api/option-chain-equities`. The provider now uses the current flow: `/api/option-chain-contract-info` for the expiry list, then `/api/option-chain-v3` for the chain. The legacy endpoint and the `liveEquity-derivatives` feed remain as fallbacks.
+- **Wrong expiry dates (#2)** — expiry rules updated for the SEBI/NSE change effective 1 Sep 2025: NIFTY weekly and all NSE monthlies expire on **Tuesday** (monthly = last Tuesday); SENSEX weekly/monthly on Thursday. BANKNIFTY/FINNIFTY/MIDCPNIFTY are monthly only. Holidays move expiry to the previous trading day (24 Nov 2026 → Mon 23 Nov).
+- **Holiday calendar** — two conflicting, partly guessed 2026 lists replaced by one verified list (`src/data/constants/nse-holidays.ts`). The old list closed the market on 30 Nov 2026 (a trading day) and missed 24 Nov 2026 (Guru Nanak Jayanti). Fixed national holidays apply to years not yet bundled.
+- **Index lot sizes** — NIFTY 75→65 and FINNIFTY 40→60 (NSE revision effective from the Jan 2026 series). Affects margin, payoff and position-sizing tools.
+- **Session warm-up** — cookies are now collected from the home page *and* the option-chain page with a pinned User-Agent, as Akamai expects.
+- **Error messages** — failures list every attempt and say plainly when NSE is blocking the IP (cloud servers, VPNs), suggesting a residential network or the Zerodha provider.
+
+### Changed
+- `next_expiry` returns ISO date + weekday and explains when a weekly was requested for a monthly-only symbol.
+- `get_expiry_dates` reads the live contract list directly (one request instead of a full chain).
+- CI runs on Node 20, 22 and 24; release workflow skips npm publish when the version already exists and fails clearly when `NPM_TOKEN` is missing.
+
+### Added
+- Tests for the expiry calendar and for the NSE provider (mocked `fetch`): 32 tests total.
+
 ## [1.1.0] - 2026-06-05
 
 ### Added

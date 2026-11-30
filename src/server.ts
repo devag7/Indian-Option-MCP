@@ -27,7 +27,7 @@ import { probabilityOfProfit, riskRewardRatio, kellyFraction, optimalPositionSiz
 
 // Constants
 import { getLotSize } from './data/constants/lot-sizes.js';
-import { getNextExpiry, getAllExpiries, isExpiryDay as checkExpiryDay } from './data/constants/expiry-calendar.js';
+import { getNextExpiry, getAllExpiries, hasWeeklyExpiry, isExpiryDay as checkExpiryDay } from './data/constants/expiry-calendar.js';
 import { INDICES, getIndexByTradingSymbol } from './data/constants/indices.js';
 
 // Utils
@@ -64,7 +64,7 @@ async function ensureProvider(): Promise<void> {
 export function createServer(): McpServer {
   const server = new McpServer({
     name: 'indian-option-mcp',
-    version: '1.1.0',
+    version: '1.2.0',
   });
 
   // Fire-and-forget: start init in background (but don't block server startup)
@@ -832,7 +832,7 @@ export function createServer(): McpServer {
     'lot_size',
     'Get the F&O lot size (number of shares per contract) for any NSE stock or index. Essential for calculating strategy costs, margin, and position sizing. Returns the current lot size as defined by NSE.',
     {
-      symbol: z.string().describe('NSE F&O symbol, e.g. NIFTY (75), BANKNIFTY (30), RELIANCE, TATASTEEL'),
+      symbol: z.string().describe('NSE F&O symbol, e.g. NIFTY (65), BANKNIFTY (30), RELIANCE, TATASTEEL'),
     },
     async ({ symbol }) => {
       const size = getLotSize(symbol.toUpperCase());
@@ -844,16 +844,25 @@ export function createServer(): McpServer {
 
   server.tool(
     'next_expiry',
-    'Get the next upcoming F&O expiry date for an Indian stock or index. Supports both weekly (index) and monthly expiries. Use to determine time-to-expiry for Greeks calculations or strategy timing.',
+    'Get the next upcoming F&O expiry date for an Indian stock or index. Weekly expiries exist only for NIFTY (Tuesday) and SENSEX (Thursday); all other contracts are monthly (NSE: last Tuesday, BSE: last Thursday), moved to the previous trading day on holidays. Use to determine time-to-expiry for Greeks calculations or strategy timing.',
     {
       symbol: z.string().describe('NSE F&O symbol, e.g. NIFTY, BANKNIFTY, RELIANCE'),
-      weekly: z.boolean().optional().describe('If true, get weekly expiry (only indices have weekly)'),
+      weekly: z.boolean().optional().describe('If true, get the weekly expiry (NIFTY and SENSEX only)'),
     },
     async ({ symbol, weekly }) => {
-      const expiry = getNextExpiry(symbol.toUpperCase(), weekly ?? false);
-      return {
-        content: [{ type: 'text' as const, text: `Next expiry for ${symbol.toUpperCase()}: ${expiry.toDateString()}` }],
-      };
+      const sym = symbol.toUpperCase();
+      const wantWeekly = weekly ?? false;
+      const weeklyAvailable = hasWeeklyExpiry(sym);
+      const expiry = getNextExpiry(sym, wantWeekly);
+      const kind = wantWeekly && weeklyAvailable ? 'weekly' : 'monthly';
+      const iso = expiry.toISOString().slice(0, 10);
+      const day = expiry.toLocaleDateString('en-IN', { weekday: 'long', timeZone: 'UTC' });
+      const lines = [`Next ${kind} expiry for ${sym}: ${iso} (${day})`];
+      if (wantWeekly && !weeklyAvailable) {
+        lines.push(`Note: ${sym} has no weekly contracts (only NIFTY on NSE and SENSEX on BSE do), so the monthly expiry is shown.`);
+      }
+      lines.push('Computed from exchange rules and the bundled holiday calendar; get_expiry_dates returns the live NSE list.');
+      return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
     }
   );
 
