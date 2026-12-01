@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Session warm-up** — cookies are now collected from the home page *and* the option-chain page with a pinned User-Agent, as Akamai expects.
 - **Error messages** — failures list every attempt and say plainly when NSE is blocking the IP (cloud servers, VPNs), suggesting a residential network or the Zerodha provider.
 
+- **End-of-day IV on trending days** — NSE's option closing prices are 30-minute averages, so on a day that rallies or sells off into the close they disagree with the index close (30 Nov 2026: call IV ≈ 0–13 % vs put IV ≈ 29–37 % at the same strikes). IV is now solved against the put-call-parity level implied by the options themselves, giving consistent call and put IVs.
+- **15 Jan 2026 holiday** — added the ad-hoc closure for the Maharashtra municipal elections (NSE circular CD72233).
 - **`market_overview` ATM IV** was shown 100× too high (NSE already reports IV in percent).
 - **Startup no longer fails when NSE blocks the network** — initialisation errors are logged and the archive fallback takes over.
 
@@ -26,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Index/equity quote fallback** — quotes fall back to the last archive close when the live API is unavailable.
 - **Circuit breaker** — after NSE refuses the IP, the live API is skipped for 10 minutes, so fallbacks answer in milliseconds instead of ~45 s of retries.
 - **Disk cache** for archive files (`INDIAN_OPTION_MCP_CACHE_DIR`), with retries for the CDN's 403 throttling and explicit reporting of any sessions that could not be downloaded (volatility skips returns across such gaps).
+
+### Added — discoverability
+- **MCP Registry metadata** — `server.json` and `mcpName` for the official MCP Registry (a test keeps them in sync with `package.json`).
+- **README** — 30-second install for Claude Code, Cursor (one-click), VS Code and Claude Desktop; real demo; "what you can ask" table; star history.
+- **Issue templates and SECURITY.md.**
 
 ### Changed
 - `next_expiry` returns ISO date + weekday and explains when a weekly was requested for a monthly-only symbol.

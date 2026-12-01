@@ -1,0 +1,41 @@
+name: Bug report
+description: Something returns wrong data, errors, or doesn't connect
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you asked, which tool ran, and what came back. Paste the full error text; it lists every data source that was tried.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Run `npm view indian-option-mcp version` for the latest; with npx you get the latest unless you pinned one
+      placeholder: 1.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: MCP client
+      options: [Claude Desktop, Claude Code, Cursor, VS Code, Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network
+      description: NSE blocks many cloud servers and VPNs; this helps us tell blocking apart from bugs.
+      options: [Home / office broadband, Mobile data, VPN, Cloud server, Not sure]
+  - type: input
+    id: when
+    attributes:
+      label: When (date and time, IST)
+      description: Market hours matter — e.g. 30 Nov 2026, 2:15 pm

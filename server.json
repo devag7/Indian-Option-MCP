@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.devag7/indian-option-mcp",
+  "title": "Indian Option MCP",
+  "description": "NSE F&O options: live option chains, Greeks, 34 strategies, OI, max pain, IV vs HV",
+  "repository": {
+    "url": "https://github.com/devag7/Indian-Option-MCP",
+    "source": "github"
+  },
+  "version": "1.2.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "indian-option-mcp",
+      "version": "1.2.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
