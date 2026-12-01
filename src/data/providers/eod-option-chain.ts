@@ -19,9 +19,41 @@ function yearsToExpiry(sessionDate: string, expiry: string): number {
   return Math.max(ms, 6 * 3_600_000) / MS_PER_YEAR; // floor at 6h for expiry-day contracts
 }
 
-function toLeg(r: FoBhavRow, spot: number, t: number): OptionData {
-  const price = r.close > 0 ? r.close : r.settle;
-  const iv = price > 0 && spot > 0 ? calculateIV(price, spot, r.strike, t, RISK_FREE_RATE, r.optionType as 'CE' | 'PE') : null;
+const legPrice = (r: FoBhavRow) => (r.close > 0 ? r.close : r.settle);
+
+/**
+ * Underlying level implied by put-call parity, S* = K + C − P·… (median over
+ * the traded strikes nearest the index close).
+ *
+ * NSE's option closing prices are 30-minute averages, while the index close
+ * is the final value; on a day that rallies or sells off into the close they
+ * disagree, and solving IV against the index close gives nonsense (call IV ≈ 0,
+ * put IV ≈ 35 % at the same strike). Solving against the parity-implied level
+ * keeps calls and puts consistent with each other.
+ */
+export function parityImpliedSpot(legs: readonly FoBhavRow[], indexClose: number, t: number): number {
+  const byStrike = new Map<number, { CE?: FoBhavRow; PE?: FoBhavRow }>();
+  for (const r of legs) {
+    const e = byStrike.get(r.strike) ?? {};
+    e[r.optionType as 'CE' | 'PE'] = r;
+    byStrike.set(r.strike, e);
+  }
+  const disc = Math.exp(-RISK_FREE_RATE * t);
+  const estimates = [...byStrike.entries()]
+    .filter(([, e]) => e.CE && e.PE && e.CE.volume > 0 && e.PE.volume > 0 && legPrice(e.CE) > 0 && legPrice(e.PE) > 0)
+    .sort(([a], [b]) => Math.abs(a - indexClose) - Math.abs(b - indexClose))
+    .slice(0, 5)
+    .map(([k, e]) => legPrice(e.CE!) - legPrice(e.PE!) + k * disc);
+  if (estimates.length < 2) return indexClose;
+  estimates.sort((a, b) => a - b);
+  const median = estimates[Math.floor(estimates.length / 2)]!;
+  // Guard against bad data: ignore implausible estimates (> 5 % away).
+  return Math.abs(median / indexClose - 1) < 0.05 ? median : indexClose;
+}
+
+function toLeg(r: FoBhavRow, spot: number, ivSpot: number, t: number): OptionData {
+  const price = legPrice(r);
+  const iv = price > 0 && ivSpot > 0 ? calculateIV(price, ivSpot, r.strike, t, RISK_FREE_RATE, r.optionType as 'CE' | 'PE') : null;
   return {
     strikePrice: r.strike,
     expiryDate: r.expiry,
@@ -61,13 +93,14 @@ export function buildEodOptionChain(bhav: FoBhavcopy, symbol: string, expiry?: s
   const legs = options.filter((r) => r.expiry === target);
   const spot = legs.find((r) => r.underlying > 0)?.underlying ?? 0;
   const t = yearsToExpiry(bhav.date, target);
+  const ivSpot = parityImpliedSpot(legs, spot, t);
 
   const byStrike = new Map<number, OptionChainRow>();
   for (const r of legs) {
     // Skip far strikes nobody traded or holds: they bloat the chain.
     if (r.openInterest === 0 && r.volume === 0) continue;
     const row = byStrike.get(r.strike) ?? { strikePrice: r.strike, expiryDate: target };
-    row[r.optionType as 'CE' | 'PE'] = toLeg(r, spot, t);
+    row[r.optionType as 'CE' | 'PE'] = toLeg(r, spot, ivSpot, t);
     byStrike.set(r.strike, row);
   }
   const rows = [...byStrike.values()].sort((a, b) => a.strikePrice - b.strikePrice);
@@ -95,6 +128,9 @@ export function buildEodOptionChain(bhav: FoBhavcopy, symbol: string, expiry?: s
     source: 'eod',
     dataNote:
       `End-of-day data for the ${bhav.date} session from the official NSE F&O bhavcopy ` +
-      '(live NSE API unavailable from this network). Prices are closing prices; IV is computed from them.',
+      '(live NSE API unavailable from this network). Prices are NSE closing prices; IV is computed from them' +
+      (Math.abs(ivSpot - spot) > spot * 0.001
+        ? `, against the put-call-parity level ${ivSpot.toFixed(2)} (option closes lag the index close of ${spot.toFixed(2)}).`
+        : '.'),
   };
 }

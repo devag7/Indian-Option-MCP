@@ -1,0 +1,15 @@
+name: Feature request
+description: A tool, strategy, data source or analysis you'd like
+labels: [enhancement]
+body:
+  - type: textarea
+    id: ask
+    attributes:
+      label: What would you like to ask your AI assistant that it can't answer today?
+      placeholder: '"Show me the IV term structure for BANKNIFTY across the next 3 expiries"'
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: How would you use it in your trading?

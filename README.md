@@ -1,65 +1,70 @@
+<h1 align="center">🇮🇳 Indian Option MCP</h1>
+
 <p align="center">
-  <img src="https://img.shields.io/badge/🇮🇳_Indian_Options-MCP_Server-orange?style=for-the-badge&labelColor=1a1a2e" alt="Indian Option MCP" />
+  <strong>An options desk for NSE F&amp;O inside your AI assistant.</strong><br/>
+  Live option chains, Greeks, 34 strategies, OI &amp; max pain, IV vs realised volatility, all in plain English.<br/>
+  Free, open source, no API key, and it keeps working when NSE blocks your network.
 </p>
 
-<h1 align="center">Indian Option MCP Server</h1>
-
 <p align="center">
-  <strong>Real-time Indian options analytics, strategy building &amp; market intelligence — right inside Claude Desktop.</strong>
-</p>
-
-<p align="center">
-  <a href="https://github.com/devag7/Indian-Option-MCP/stargazers"><img src="https://img.shields.io/github/stars/devag7/Indian-Option-MCP?style=flat-square&color=FFD700" alt="Stars" /></a>
   <a href="https://www.npmjs.com/package/indian-option-mcp"><img src="https://img.shields.io/npm/v/indian-option-mcp?style=flat-square&color=CB3837" alt="npm" /></a>
   <a href="https://www.npmjs.com/package/indian-option-mcp"><img src="https://img.shields.io/npm/dm/indian-option-mcp?style=flat-square&color=blue" alt="Downloads" /></a>
   <a href="https://github.com/devag7/Indian-Option-MCP/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/devag7/Indian-Option-MCP/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
-  <a href="https://glama.ai/mcp/servers/devag7/Indian-Option-MCP"><img src="https://glama.ai/mcp/servers/devag7/Indian-Option-MCP/badge" alt="Glama MCP" /></a>
-  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Node.js_20+-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js" />
-  <img src="https://img.shields.io/badge/MCP_SDK-Claude_Desktop-8B5CF6?style=flat-square" alt="MCP" />
-  <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
-  <img src="https://img.shields.io/badge/data-NSE_India-blue?style=flat-square" alt="NSE" />
-  <img src="https://img.shields.io/badge/strategies-34+-ff6b6b?style=flat-square" alt="Strategies" />
-  <img src="https://img.shields.io/badge/tools-29-ffd93d?style=flat-square" alt="Tools" />
-  <img src="https://img.shields.io/badge/24%2F7_Available-even_after_hours-brightgreen?style=flat-square" alt="24/7" />
-  <img src="https://img.shields.io/badge/zero_external-trading_deps-2d3436?style=flat-square" alt="No external deps" />
+  <a href="https://github.com/devag7/Indian-Option-MCP/stargazers"><img src="https://img.shields.io/github/stars/devag7/Indian-Option-MCP?style=flat-square&color=FFD700" alt="Stars" /></a>
+  <img src="https://img.shields.io/badge/tools-29-ffd93d?style=flat-square" alt="29 tools" />
+  <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT" />
+  <a href="https://glama.ai/mcp/servers/devag7/Indian-Option-MCP"><img src="https://glama.ai/mcp/servers/devag7/Indian-Option-MCP/badge" alt="Glama MCP" height="20" /></a>
 </p>
 
 <p align="center">
-  <em>A Sensibull-replacement that lives inside your AI assistant. Ask Claude to build iron condors, calculate Greeks, scan for unusual OI activity, and more — with live NSE data, available 24/7 (even after market hours).</em>
+  <img src="docs/demo.png" alt="Asking Claude whether NIFTY weekly options are cheap: it calls historical_volatility and get_option_chain and answers from real NSE data" width="900" />
 </p>
 
 ---
 
-## 🆓 Free Alternative to Sensibull & Opstra
+## ⚡ Install in 30 seconds
 
-| Feature | Sensibull (₹1500/mo) | Opstra (₹999/mo) | **Indian Option MCP (Free)** |
-|:---|:---:|:---:|:---:|
-| Option Chain | ✅ | ✅ | ✅ **Live from NSE** |
-| Strategy Builder | ✅ (20+) | ✅ (15+) | ✅ **34 strategies** |
-| Greeks Calculator | ✅ | ✅ | ✅ **Black-Scholes** |
-| Max Pain | ✅ | ✅ | ✅ |
-| OI Analysis | ✅ | ✅ | ✅ |
-| IV Smile/Skew | ❌ | ✅ | ✅ |
-| Position Sizing | ❌ | ❌ | ✅ |
-| Margin Estimation | ❌ | ❌ | ✅ |
-| Probability of Profit | ❌ | ❌ | ✅ |
-| AI-Powered Analysis | ❌ | ❌ | ✅ **Claude AI** |
-| Natural Language | ❌ | ❌ | ✅ **"Build me an Iron Condor"** |
-| API/Programmatic | ❌ | ❌ | ✅ **MCP Protocol** |
-| **Price** | **₹1500/month** | **₹999/month** | **🆓 Forever Free** |
+Needs Node.js 20+. Nothing else: no API key, no account.
+
+**Claude Code**
+```bash
+claude mcp add indian-options -- npx -y indian-option-mcp
+```
+
+**Cursor**: <a href="https://cursor.com/en/install-mcp?name=indian-options&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImluZGlhbi1vcHRpb24tbWNwIl19"><img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Add to Cursor" height="28" align="center" /></a>
+
+**VS Code**
+```bash
+code --add-mcp '{"name":"indian-options","command":"npx","args":["-y","indian-option-mcp"]}'
+```
+
+**Claude Desktop** and any other MCP client: add this to the client's MCP config (for Claude Desktop, *Settings → Developer → Edit Config*) and restart it.
+```json
+{
+  "mcpServers": {
+    "indian-options": { "command": "npx", "args": ["-y", "indian-option-mcp"] }
+  }
+}
+```
+
+Then just ask: *"Show me the NIFTY option chain"*.
 
 ---
 
-## ✨ Why Indian Option MCP?
+## 💡 What you can ask
 
-| Pain Point | Old Way | With This MCP |
-|:---|:---|:---|
-| Checking option chains | Open Sensibull/NSE website, scroll, compare | *"Show me NIFTY option chain"* |
-| Building strategies | Manually pick strikes, calculate P&L | *"Build an iron condor on BANKNIFTY"* |
-| Greeks analysis | Open Black-Scholes calculator, enter values | *"What are the Greeks for NIFTY 24000 CE?"* |
-| Finding support/resistance from OI | Stare at OI columns, do mental math | *"Where is the highest OI in NIFTY?"* |
-| Position sizing | Spreadsheet + guesswork | *"Size a position for ₹5L capital, 2% risk"* |
+| You ask | What happens |
+|:---|:---|
+| *"Are NIFTY options cheap or expensive right now?"* | Compares ATM IV with 10/20/60-day realised volatility, its 1-year percentile and India VIX |
+| *"Build an iron condor on BANKNIFTY, 3 strikes out"* | Picks strikes from the live chain, prices every leg, returns max profit/loss, breakevens and payoff |
+| *"Where is OI support and resistance for NIFTY?"* | Highest call/put OI strikes, change in OI, PCR and max pain |
+| *"Greeks for NIFTY 26000 CE, 5 days to expiry"* | Delta, gamma, theta, vega, rho via Black-Scholes, with IV solved from the market price |
+| *"I'm mildly bullish on RELIANCE, low risk"* | Suggests fitting strategies from the 34 built in and sizes one to your capital |
+| *"Size a short straddle for ₹10L at 2% risk"* | Position size, margin estimate and probability of profit |
+| *"When is the next expiry?"* | Holiday-adjusted NSE/BSE expiry (NIFTY Tuesday, SENSEX Thursday) |
+
+Built for traders who'd otherwise juggle an options platform, a spreadsheet and a Black-Scholes calculator. It complements broker tools such as Sensibull or Opstra rather than replacing your broker.
+
 ---
 
 ## 🕐 24/7 Availability — Works Even After Market Hours
@@ -154,43 +159,26 @@ Most NSE scrapers break after market hours, after NSE API changes, or on network
 
 ---
 
-## ⚡ Quick Start
+## 🛠️ Run from source
 
-### Option 1: npx (Recommended — Zero Install)
+```bash
+git clone https://github.com/devag7/Indian-Option-MCP.git
+cd Indian-Option-MCP
+pnpm install && pnpm build
+```
 
-Add this to your Claude Desktop config:
+Point your MCP client at the build instead of `npx`:
 
-```jsonc
+```json
 {
   "mcpServers": {
-    "indian-options": {
-      "command": "npx",
-      "args": ["-y", "indian-option-mcp"]
-    }
+    "indian-options": { "command": "node", "args": ["/absolute/path/to/Indian-Option-MCP/dist/bundle.mjs"] }
   }
 }
 ```
 
-Restart Claude Desktop. Done. 🎉
-
-### Option 2: Clone & Build
-
-```bash
-# Clone the repository
-git clone https://github.com/devag7/Indian-Option-MCP.git
-cd Indian-Option-MCP
-
-# Install dependencies & build
-pnpm install
-pnpm run build
-```
-
-### Configure Claude Desktop
-
-Add this to your Claude Desktop config file:
-
 <details>
-<summary><strong>📍 Config file locations</strong></summary>
+<summary>Claude Desktop config file locations</summary>
 
 | OS | Path |
 |:---|:-----|
@@ -200,23 +188,8 @@ Add this to your Claude Desktop config file:
 
 </details>
 
-```jsonc
-{
-  "mcpServers": {
-    "indian-options": {
-      "command": "node",
-      "args": ["/absolute/path/to/Indian-Option-MCP/dist/bundle.mjs"],
-      "env": {
-        "DATA_PROVIDER": "nse"
-      }
-    }
-  }
-}
-```
-
-> **That's it.** Restart Claude Desktop and start asking about Indian options! 🎉
-
 ---
+
 
 ## 💬 Example Conversations
 
@@ -231,7 +204,7 @@ You: What's the max pain for NIFTY? Where is OI-based support?
 
 You: I'm bullish on RELIANCE. Suggest a strategy with low risk.
 
-You: Calculate Greeks for NIFTY 24500 CE, 10 days to expiry, 14% IV
+You: Calculate Greeks for NIFTY 26000 CE, 10 days to expiry, 14% IV
 
 You: Show the expected move for NIFTY at 95% confidence
 
@@ -496,8 +469,18 @@ This project is licensed under the **MIT License** — see the [LICENSE](LICENSE
 
 ---
 
+## ⭐ Star history
+
+<a href="https://star-history.com/#devag7/Indian-Option-MCP&Date">
+  <img src="https://api.star-history.com/svg?repos=devag7/Indian-Option-MCP&type=Date" alt="Star history chart" width="600" />
+</a>
+
+---
+
 <p align="center">
   <strong>Built with ❤️ for the Indian options trading community</strong>
   <br />
-  <sub>If this project saved you a Sensibull subscription, consider giving it a ⭐</sub>
+  <sub>If it saves you time on expiry day, a ⭐ helps other traders find it.</sub>
 </p>
+
+<p align="center"><sub>Not investment advice. Data comes from NSE's public website and archives and may be delayed or incomplete; verify before trading.</sub></p>

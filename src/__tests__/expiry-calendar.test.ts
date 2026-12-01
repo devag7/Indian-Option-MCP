@@ -14,9 +14,10 @@ const d = (iso: string) => new Date(`${iso}T06:00:00Z`); // 11:30 IST
 const key = (date: Date) => toDateKey(date);
 
 describe('NSE holiday calendar', () => {
-  it('lists the 15 weekday closures of 2026, including Guru Nanak Jayanti on 24 Nov', () => {
+  it('lists the 16 weekday closures of 2026, including Guru Nanak Jayanti on 24 Nov', () => {
     const h = holidaysForYear(2026);
-    expect(h).toHaveLength(15);
+    expect(h).toHaveLength(16);
+    expect(h).toContain('2026-01-15'); // ad-hoc civic-election closure
     expect(h).toContain('2026-11-24');
     expect(h).not.toContain('2026-11-30'); // old list wrongly closed this Monday
     expect(h).not.toContain('2026-11-27');

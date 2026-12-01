@@ -135,3 +135,17 @@ describe('historical volatility engine', () => {
     expect(interpretIvHv(0.08, 0.1)).toMatch(/cheap/);
   });
 });
+
+describe('parity-implied spot', () => {
+  it('recovers the level option prices imply when the index closed elsewhere', async () => {
+    const { parityImpliedSpot } = await import('../data/providers/eod-option-chain.js');
+    const mk = (strike: number, optionType: 'CE' | 'PE', close: number) =>
+      ({ symbol: 'NIFTY', instrument: 'IDO', expiry: '2026-12-01', strike, optionType, open: 0, high: 0, low: 0, close, settle: close, underlying: 26150.55, openInterest: 1, changeInOI: 0, volume: 10, lotSize: 65 });
+    // Real 30-Nov-2026 closes: index 26150.55, options consistent with ~26,042.
+    const legs = [mk(26100, 'CE', 70.1), mk(26100, 'PE', 136.9), mk(26150, 'CE', 55.85), mk(26150, 'PE', 164.25), mk(26200, 'CE', 41.85), mk(26200, 'PE', 201.7)];
+    const s = parityImpliedSpot(legs, 26150.55, 1 / 365);
+    expect(s).toBeGreaterThan(26030);
+    expect(s).toBeLessThan(26050);
+    expect(parityImpliedSpot(legs.slice(0, 2), 26150.55, 1 / 365)).toBe(26150.55); // too few strikes → index close
+  });
+});

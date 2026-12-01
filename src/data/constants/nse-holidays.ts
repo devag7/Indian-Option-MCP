@@ -28,8 +28,9 @@ const HOLIDAYS_2025 = [
   '2025-12-25', // Christmas
 ] as const;
 
-/** 2026 — NSE circular for calendar year 2026 (15 weekday closures). */
+/** 2026 — NSE annual circular (15 weekday closures) plus ad-hoc closures. */
 const HOLIDAYS_2026 = [
+  '2026-01-15', // Maharashtra municipal elections (ad-hoc, circular CD72233)
   '2026-01-26', // Republic Day
   '2026-03-03', // Holi
   '2026-03-26', // Shri Ram Navami

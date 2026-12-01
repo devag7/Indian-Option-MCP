@@ -1,7 +1,8 @@
 {
   "name": "indian-option-mcp",
   "version": "1.2.0",
-  "description": "Model Context Protocol server for Indian options market analysis \u2014 real-time option chains, Greeks, strategy building, and payoff analysis for NSE/NFO derivatives. Works with Claude Desktop.",
+  "mcpName": "io.github.devag7/indian-option-mcp",
+  "description": "MCP server for Indian options (NSE F&O): live option chains, Greeks, 34 strategies, OI, max pain and IV vs realised volatility. Works in Claude, Cursor, VS Code and any MCP client.",
   "type": "module",
   "main": "./dist/bundle.mjs",
   "types": "./dist/index.d.ts",
@@ -10,6 +11,7 @@
   },
   "files": [
     "dist",
+    "server.json",
     "smithery.yaml",
     "README.md",
     "LICENSE",
