@@ -1,8 +1,10 @@
 {
   "$schema": "https://glama.ai/mcp/schemas/server.json",
-  "maintainers": ["devag7"],
+  "maintainers": [
+    "devag7"
+  ],
   "name": "indian-option-mcp",
-  "description": "Real-time Indian options analytics MCP server — option chains, Greeks, 34+ strategies, OI analysis, IV smile, Max Pain. Free Sensibull alternative for Claude Desktop. Works 24/7 with automatic fallback.",
+  "description": "Real-time Indian options analytics MCP server — option chains, Greeks, 34+ strategies, OI analysis, IV smile, Max Pain. Free Sensibull alternative for Claude Desktop. Works 24/7 and from any network: live NSE data with automatic fallback to official NSE end-of-day archives. Includes price history and IV-vs-HV volatility analysis.",
   "repository": "https://github.com/devag7/Indian-Option-MCP",
   "homepage": "https://github.com/devag7/Indian-Option-MCP#readme",
   "license": "MIT",
@@ -10,7 +12,10 @@
   "mcpServers": {
     "indian-options": {
       "command": "npx",
-      "args": ["-y", "indian-option-mcp"]
+      "args": [
+        "-y",
+        "indian-option-mcp"
+      ]
     }
   },
   "tools": [
@@ -40,7 +45,9 @@
     "probability_of_profit",
     "position_sizing",
     "scan_high_oi",
-    "unusual_activity"
+    "unusual_activity",
+    "get_price_history",
+    "historical_volatility"
   ],
   "categories": [
     "finance",

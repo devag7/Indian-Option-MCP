@@ -46,6 +46,10 @@ export interface OptionChainData {
   totalPEOpenInterest: number;
   totalCEVolume: number;
   totalPEVolume: number;
+  /** Where the data came from. `eod` = previous session close (NSE archives). */
+  source?: 'live' | 'eod';
+  /** Human-readable caveat to show alongside the data. */
+  dataNote?: string;
 }
 
 export interface QuoteData {

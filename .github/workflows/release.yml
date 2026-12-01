@@ -86,8 +86,24 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      - name: Check whether this version is already on npm
+        id: exists
+        run: |
+          if npm view "indian-option-mcp@${{ needs.validate.outputs.version }}" version >/dev/null 2>&1; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            echo "ℹ️ Version already published — skipping npm publish."
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish to npm
-        run: npm publish --access public --provenance
+        if: steps.exists.outputs.already == 'false'
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::error::NPM_TOKEN secret is not set (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+          npm publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -163,7 +179,7 @@ jobs:
           - 🕐 **24/7 Availability** — Works even after market hours with automatic fallback
           - 📊 **27 Tools** — Option chains, Greeks, 34 strategies, OI analysis, IV surface
           - 🆓 **Free** — No API keys, no subscriptions. MIT licensed.
-          - ⚡ **Single-file bundle** — 857KB, zero ESM resolution issues
+          - ⚡ **Single-file bundle** — zero ESM resolution issues
 
           **Full Changelog**: https://github.com/devag7/Indian-Option-MCP/commits/v${{ needs.validate.outputs.version }}
           NOTES

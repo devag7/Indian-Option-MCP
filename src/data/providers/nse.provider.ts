@@ -19,6 +19,8 @@ import {
   CandleData,
   Instrument,
 } from './base.provider.js';
+import { NseArchives, nseArchives } from './nse-archives.js';
+import { buildEodOptionChain } from './eod-option-chain.js';
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -34,7 +36,16 @@ const INDEX_SYMBOLS = new Set([
   'NIFTY NEXT 50',
   'NIFTY IT',
   'NIFTY 50',
+  'NIFTYNXT50',
 ]);
+
+/** Map common aliases to NSE's option-chain symbol. */
+function normaliseSymbol(symbol: string): string {
+  const s = symbol.toUpperCase().trim();
+  if (s === 'NIFTY 50' || s === 'NIFTY50') return 'NIFTY';
+  if (s === 'NIFTY BANK') return 'BANKNIFTY';
+  return s;
+}
 
 /** Minimum gap between two consecutive HTTP calls (ms). */
 const MIN_REQUEST_GAP_MS = 3_000;
@@ -88,6 +99,14 @@ function parseNSEDate(raw: string): string {
   return `${m[3]}-${mon}-${day}`;
 }
 
+/** Convert ISO `YYYY-MM-DD` (or NSE `DD-Mon-YYYY`) to NSE `DD-Mon-YYYY`. */
+function toNSEDate(raw: string): string {
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return raw;
+  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${m[3]}-${names[Number(m[2]) - 1]}-${m[1]}`;
+}
+
 /** Sleep helper. */
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -102,7 +121,12 @@ function randomItem<T>(arr: T[]): T {
 
 interface NseSession {
   cookies: string;
+  userAgent: string;
   refreshedAt: number;   // epoch ms
+}
+
+function serialiseJar(jar: Map<string, string>): string {
+  return [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
 }
 
 // ── Provider ──────────────────────────────────────────────────────────────
@@ -111,6 +135,26 @@ export class NSEProvider extends BaseProvider {
   readonly name = 'nse';
 
   private session: NseSession | null = null;
+
+  /** Minimum gap between requests (ms); overridable for tests. */
+  protected minRequestGapMs = MIN_REQUEST_GAP_MS;
+  /** Base back-off delay (ms); overridable for tests. */
+  protected backoffMs = BASE_BACKOFF_MS;
+
+  /**
+   * Circuit breaker: once NSE refuses this IP (403 / HTML block page), skip the
+   * live API until this time so tools fall through to archives in milliseconds
+   * instead of ~45 s of retries.
+   */
+  private liveBlockedUntil = 0;
+  private static readonly BLOCK_COOLDOWN_MS = 10 * 60 * 1_000;
+
+  private markBlocked(reason: string): void {
+    if (Date.now() >= this.liveBlockedUntil) {
+      console.error(`[NSE] Live API refused this connection (${reason}); using archives for 10 min.`);
+    }
+    this.liveBlockedUntil = Date.now() + NSEProvider.BLOCK_COOLDOWN_MS;
+  }
   private lastRequestAt = 0;
 
   /** Queue that serialises requests so the rate-limit is enforced. */
@@ -118,57 +162,86 @@ export class NSEProvider extends BaseProvider {
 
   // ── Lifecycle ──────────────────────────────────────────────────────────
 
+  constructor(private readonly archives: NseArchives = nseArchives) {
+    super();
+  }
+
   async initialize(): Promise<void> {
     console.error('[NSE] Initialising provider …');
-    await this.refreshSession();
+    try {
+      await this.refreshSession();
+    } catch (err: unknown) {
+      // Not fatal: NSE archives (EOD data) still work, and the live API is
+      // retried with a fresh session on every request.
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[NSE] Live session unavailable (${msg}); end-of-day archive data will be used as fallback.`);
+    }
     this._ready = true;
     console.error('[NSE] Provider ready.');
   }
 
   // ── Session management ─────────────────────────────────────────────────
 
+  /**
+   * Warm a session the way a browser does: load the home page, then the
+   * option-chain page (Akamai sets additional cookies there), and keep the
+   * merged cookie jar. The User-Agent is pinned for the session's lifetime
+   * because Akamai ties its cookies to the browser fingerprint.
+   */
   private async refreshSession(): Promise<void> {
     console.error('[NSE] Refreshing session cookies …');
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    const userAgent = randomItem(USER_AGENTS);
+    const jar = new Map<string, string>();
+    let lastStatus = 0;
 
-    try {
-      const res = await fetch(NSE_BASE, {
-        headers: {
-          'User-Agent': randomItem(USER_AGENTS),
-          Accept:
-            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'en-US,en;q=0.9',
-          'Accept-Encoding': 'gzip, deflate, br',
-        },
-        redirect: 'follow',
-        signal: controller.signal,
-      });
-
-      const setCookieHeaders = res.headers.getSetCookie?.() ?? [];
-      // Fallback: some Node versions expose raw header
-      const cookieList: string[] = setCookieHeaders.length
-        ? setCookieHeaders
-        : (res.headers.get('set-cookie') ?? '').split(/,(?=\s*\w+=)/);
-
-      const cookies = cookieList
-        .map((c) => c.split(';')[0].trim())
-        .filter(Boolean)
-        .join('; ');
-
-      if (!cookies) {
-        console.error('[NSE] WARNING — no cookies received from homepage.');
+    for (const page of ['/', '/option-chain']) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+      try {
+        const res = await fetch(`${NSE_BASE}${page}`, {
+          headers: {
+            'User-Agent': userAgent,
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+            'Accept-Encoding': 'gzip, deflate, br',
+            'Sec-Fetch-Site': page === '/' ? 'none' : 'same-origin',
+            'Sec-Fetch-Mode': 'navigate',
+            'Sec-Fetch-User': '?1',
+            ...(jar.size ? { Cookie: serialiseJar(jar) } : {}),
+          },
+          redirect: 'follow',
+          signal: controller.signal,
+        });
+        lastStatus = res.status;
+        if (page === '/' && res.status === 403) this.markBlocked('HTTP 403 on home page');
+        await res.arrayBuffer().catch(() => undefined); // drain body
+        const setCookies = res.headers.getSetCookie?.() ?? [];
+        const list = setCookies.length
+          ? setCookies
+          : (res.headers.get('set-cookie') ?? '').split(/,(?=\s*\w+=)/);
+        for (const c of list) {
+          const pair = c.split(';')[0].trim();
+          const eq = pair.indexOf('=');
+          if (eq > 0) jar.set(pair.slice(0, eq), pair.slice(eq + 1));
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[NSE] Warm-up request to ${page} failed: ${msg}`);
+        if (page === '/') throw new Error(`NSE session refresh failed: ${msg}`);
+      } finally {
+        clearTimeout(timeoutId);
       }
-
-      this.session = { cookies, refreshedAt: Date.now() };
-      console.error(`[NSE] Session cookies obtained (length=${cookies.length}).`);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[NSE] Failed to refresh session: ${msg}`);
-      throw new Error(`NSE session refresh failed: ${msg}`);
-    } finally {
-      clearTimeout(timeoutId);
     }
+
+    const cookies = serialiseJar(jar);
+    if (!cookies) {
+      console.error(
+        `[NSE] WARNING — no cookies received (last HTTP ${lastStatus}). ` +
+          'NSE blocks most cloud/VPN IPs; run the server from a residential connection.',
+      );
+    }
+    this.session = { cookies, userAgent, refreshedAt: Date.now() };
+    console.error(`[NSE] Session ready (${jar.size} cookies).`);
   }
 
   private isSessionStale(): boolean {
@@ -192,6 +265,9 @@ export class NSEProvider extends BaseProvider {
    * 4. Detects HTML-instead-of-JSON responses (IP blocked)
    */
   private async nseFetch<T>(path: string): Promise<T> {
+    if (Date.now() < this.liveBlockedUntil) {
+      throw new Error('HTTP 403 — NSE live API is blocking this IP (cached)');
+    }
     // Wrap in queue so concurrent callers are serialised.
     return new Promise<T>((resolve, reject) => {
       this.requestQueue = this.requestQueue
@@ -209,8 +285,8 @@ export class NSEProvider extends BaseProvider {
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       // Enforce minimum gap.
       const elapsed = Date.now() - this.lastRequestAt;
-      if (elapsed < MIN_REQUEST_GAP_MS) {
-        await sleep(MIN_REQUEST_GAP_MS - elapsed);
+      if (elapsed < this.minRequestGapMs) {
+        await sleep(this.minRequestGapMs - elapsed);
       }
 
       const url = `${NSE_BASE}${path}`;
@@ -222,11 +298,13 @@ export class NSEProvider extends BaseProvider {
 
         const res = await fetch(url, {
           headers: {
-            'User-Agent': randomItem(USER_AGENTS),
+            'User-Agent': this.session?.userAgent ?? randomItem(USER_AGENTS),
             Accept: 'application/json, text/javascript, */*; q=0.01',
             'Accept-Language': 'en-US,en;q=0.9',
             'Accept-Encoding': 'gzip, deflate, br',
-            Referer: `${NSE_BASE}/`,
+            Referer: `${NSE_BASE}/option-chain`,
+            'Sec-Fetch-Site': 'same-origin',
+            'Sec-Fetch-Mode': 'cors',
             'X-Requested-With': 'XMLHttpRequest',
             Cookie: this.session?.cookies ?? '',
           },
@@ -236,12 +314,16 @@ export class NSEProvider extends BaseProvider {
 
         // 401/403 ⇒ session expired — refresh and retry.
         if (res.status === 401 || res.status === 403) {
+          if (attempt >= 2) {
+            lastError = new Error(`HTTP ${res.status}`);
+            break;
+          }
           console.error(
             `[NSE] ${res.status} on ${path} – refreshing session (attempt ${attempt}/${MAX_RETRIES}).`,
           );
           await this.refreshSession();
           lastError = new Error(`HTTP ${res.status}`);
-          await sleep(BASE_BACKOFF_MS * attempt);
+          await sleep(this.backoffMs * attempt);
           continue;
         }
 
@@ -251,7 +333,7 @@ export class NSEProvider extends BaseProvider {
             `[NSE] 429 rate-limited on ${path} (attempt ${attempt}/${MAX_RETRIES}).`,
           );
           lastError = new Error('HTTP 429 – rate limited');
-          await sleep(BASE_BACKOFF_MS * attempt * 2);
+          await sleep(this.backoffMs * attempt * 2);
           continue;
         }
 
@@ -260,7 +342,7 @@ export class NSEProvider extends BaseProvider {
           console.error(
             `[NSE] ${lastError.message} on ${path} (attempt ${attempt}/${MAX_RETRIES}).`,
           );
-          await sleep(BASE_BACKOFF_MS * attempt);
+          await sleep(this.backoffMs * attempt);
           continue;
         }
 
@@ -276,7 +358,7 @@ export class NSEProvider extends BaseProvider {
           );
           await this.refreshSession();
           lastError = new Error('NSE returned HTML instead of JSON (blocked)');
-          await sleep(BASE_BACKOFF_MS * attempt);
+          await sleep(this.backoffMs * attempt);
           continue;
         }
 
@@ -287,7 +369,7 @@ export class NSEProvider extends BaseProvider {
           console.error(
             `[NSE] JSON parse error on ${path} (attempt ${attempt}/${MAX_RETRIES}).`,
           );
-          await sleep(BASE_BACKOFF_MS * attempt);
+          await sleep(this.backoffMs * attempt);
           continue;
         }
       } catch (err: unknown) {
@@ -299,12 +381,15 @@ export class NSEProvider extends BaseProvider {
         if (msg.includes('abort')) {
           console.error('[NSE] Request timed out.');
         }
-        await sleep(BASE_BACKOFF_MS * attempt);
+        await sleep(this.backoffMs * attempt);
       } finally {
         clearTimeout(timeoutId);
       }
     }
 
+    if (lastError && /HTTP 40[13]|HTML instead of JSON/.test(lastError.message)) {
+      this.markBlocked(lastError.message);
+    }
     throw lastError ?? new Error(`NSE request failed after ${MAX_RETRIES} retries`);
   }
 
@@ -320,9 +405,21 @@ export class NSEProvider extends BaseProvider {
     symbol: string,
     expiryDate?: string,
   ): Promise<OptionChainData> {
-    const upperSymbol = symbol.toUpperCase();
+    const upperSymbol = normaliseSymbol(symbol);
+    const failures: string[] = [];
 
-    // ── Primary endpoint (available during & shortly after market hours) ──
+    // ── Primary: option-chain-v3 (current NSE API since 2025) ──
+    try {
+      const chain = await this.getOptionChainV3(upperSymbol, expiryDate);
+      if (chain.rows.length) return chain;
+      failures.push('v3: empty response');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      failures.push(`v3: ${msg}`);
+      console.error(`[NSE] option-chain-v3 failed: ${msg} — trying legacy endpoint.`);
+    }
+
+    // ── Legacy endpoint (retired by NSE for most symbols; kept as a fallback) ──
     try {
       const endpoint = this.isIndex(upperSymbol)
         ? `/api/option-chain-indices?symbol=${encodeURIComponent(upperSymbol)}`
@@ -333,10 +430,11 @@ export class NSEProvider extends BaseProvider {
       if (raw?.records?.data?.length) {
         return this.mapOptionChain(upperSymbol, raw, expiryDate);
       }
-      console.error('[NSE] Primary option chain returned empty data — trying fallback.');
+      failures.push('legacy: empty response');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[NSE] Primary option chain failed: ${msg} — trying fallback endpoint.`);
+      failures.push(`legacy: ${msg}`);
+      console.error(`[NSE] Legacy option chain failed: ${msg} — trying derivatives feed.`);
     }
 
     // ── Fallback: /api/liveEquity-derivatives (available even after hours) ──
@@ -344,13 +442,56 @@ export class NSEProvider extends BaseProvider {
       return await this.getOptionChainFromDerivatives(upperSymbol, expiryDate);
     } catch (fallbackErr: unknown) {
       const msg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
-      console.error(`[NSE] Fallback endpoint also failed: ${msg}`);
+      failures.push(`derivatives feed: ${msg}`);
+      console.error(`[NSE] Derivatives feed also failed: ${msg} — using end-of-day archives.`);
+    }
+
+    // ── Last resort: previous session's official F&O bhavcopy (never IP-blocked) ──
+    try {
+      const bhav = await this.archives.latestFoBhavcopy();
+      const iso = expiryDate ? parseNSEDate(toNSEDate(expiryDate)) : undefined;
+      return buildEodOptionChain(bhav, upperSymbol, iso);
+    } catch (eodErr: unknown) {
+      const msg = eodErr instanceof Error ? eodErr.message : String(eodErr);
+      failures.push(`EOD archives: ${msg}`);
+      const blocked = failures.some((f) => /HTTP 40[13]|HTML instead of JSON|session refresh/.test(f));
       throw new Error(
-        `NSE option chain unavailable for ${upperSymbol}. ` +
-        `Both primary and fallback APIs returned errors. ` +
-        `NSE may be undergoing maintenance. Try again in a few minutes.`,
+        `NSE option chain unavailable for ${upperSymbol}. Attempts: ${failures.join(' | ')}. ` +
+          (blocked
+            ? 'NSE is refusing this connection (it blocks most cloud servers, VPNs and some ISPs). ' +
+              'Run the server on a home/office network, or set DATA_PROVIDER=zerodha with Kite credentials.'
+            : 'NSE may be under maintenance; try again in a few minutes.'),
       );
     }
+  }
+
+  // ── option-chain-v3 ────────────────────────────────────────────────────
+
+  /** Live expiry list from `/api/option-chain-contract-info` (NSE `DD-Mon-YYYY`). */
+  private async getContractExpiries(symbol: string): Promise<string[]> {
+    const raw = await this.nseFetch<NseContractInfoResponse>(
+      `/api/option-chain-contract-info?symbol=${encodeURIComponent(symbol)}`,
+    );
+    const list = raw?.expiryDates ?? raw?.records?.expiryDates ?? [];
+    if (!list.length) throw new Error('contract-info returned no expiry dates');
+    return list;
+  }
+
+  private async getOptionChainV3(symbol: string, expiryDate?: string): Promise<OptionChainData> {
+    const expiries = await this.getContractExpiries(symbol);
+    const target = expiryDate ? toNSEDate(expiryDate) : expiries[0]!;
+    if (expiryDate && !expiries.some((e) => parseNSEDate(e) === parseNSEDate(target))) {
+      throw new Error(
+        `expiry ${expiryDate} is not listed for ${symbol}; available: ${expiries.map(parseNSEDate).join(', ')}`,
+      );
+    }
+    const type = this.isIndex(symbol) ? 'Indices' : 'Equity';
+    const raw = await this.nseFetch<NseOptionChainResponse>(
+      `/api/option-chain-v3?type=${type}&symbol=${encodeURIComponent(symbol)}&expiry=${encodeURIComponent(target)}`,
+    );
+    if (!raw?.records?.data?.length) throw new Error('option-chain-v3 returned no rows');
+    raw.records.expiryDates = expiries;
+    return this.mapOptionChain(symbol, raw, parseNSEDate(target));
   }
 
   // ── Fallback option chain from live derivatives endpoint ─────────────
@@ -490,6 +631,30 @@ export class NSEProvider extends BaseProvider {
   }
 
   async getQuote(symbol: string): Promise<QuoteData> {
+    try {
+      return await this.getLiveQuote(symbol);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[NSE] Live quote for ${symbol} failed (${msg}) — using last close from archives.`);
+      const bars = await this.archives.getDailyBars(symbol, 1);
+      const b = bars[bars.length - 1]!;
+      const prev = b.prevClose ?? b.close;
+      return {
+        symbol,
+        lastPrice: b.close,
+        change: b.close - prev,
+        pChange: prev ? ((b.close - prev) / prev) * 100 : 0,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: prev,
+        volume: b.volume,
+        timestamp: `${b.date}T15:30:00+05:30 (end of day)`,
+      };
+    }
+  }
+
+  private async getLiveQuote(symbol: string): Promise<QuoteData> {
     if (this.isIndex(symbol)) {
       return this.getIndexQuote(symbol);
     }
@@ -527,22 +692,24 @@ export class NSEProvider extends BaseProvider {
   }
 
   async getExpiryDates(symbol: string): Promise<string[]> {
-    // Reuse getOptionChain which handles fallback to liveEquity-derivatives
+    try {
+      return (await this.getContractExpiries(normaliseSymbol(symbol))).map(parseNSEDate);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[NSE] contract-info failed: ${msg} — deriving expiries from the option chain.`);
+    }
     const chain = await this.getOptionChain(symbol);
     return chain.expiryDates;
   }
 
   async getSpotPrice(symbol: string): Promise<number> {
     if (this.isIndex(symbol)) {
-      const q = await this.getIndexQuote(symbol);
-      return q.lastPrice;
+      return (await this.getQuote(symbol)).lastPrice;
     }
     // Use option chain's underlyingValue for F&O underlyings, fallback to equity quote.
     try {
-      const endpoint = `/api/option-chain-equities?symbol=${encodeURIComponent(symbol)}`;
-      const raw = await this.nseFetch<NseOptionChainResponse>(endpoint);
-      const uv = raw?.records?.underlyingValue;
-      if (typeof uv === 'number' && uv > 0) return uv;
+      const uv = (await this.getOptionChain(symbol)).underlyingValue;
+      if (uv > 0) return uv;
     } catch {
       // fallback below
     }
@@ -550,17 +717,14 @@ export class NSEProvider extends BaseProvider {
     return q.lastPrice;
   }
 
+  /** Daily candles from the official NSE end-of-day archives (interval is always 1 day). */
   async getHistoricalData(
-    _symbol: string,
-    _from: Date,
-    _to: Date,
+    symbol: string,
+    from: Date,
+    to: Date,
     _interval?: string,
   ): Promise<CandleData[]> {
-    console.error(
-      '[NSE] getHistoricalData is not supported by the NSE provider — ' +
-        'NSE does not expose a public historical OHLCV API. Returning empty array.',
-    );
-    return [];
+    return this.archives.getCandles(symbol, from, to);
   }
 
   async getInstruments(_exchange?: string): Promise<Instrument[]> {
@@ -664,7 +828,10 @@ export class NSEProvider extends BaseProvider {
     const rowMap = new Map<string, OptionChainRow>();
 
     for (const entry of dataArray) {
-      const iso = parseNSEDate(entry.expiryDate);
+      // v3 rows may carry `expiryDates` (singular value) or no expiry at all
+      // (the response is already scoped to one expiry).
+      const rawExpiry = entry.expiryDate ?? entry.expiryDates;
+      const iso = rawExpiry ? parseNSEDate(rawExpiry) : (targetExpiry ?? '');
       if (targetExpiry && iso !== targetExpiry) continue;
 
       const key = `${iso}|${entry.strikePrice}`;
@@ -771,7 +938,8 @@ interface NseOptionLeg {
 
 interface NseOptionChainRow {
   strikePrice: number;
-  expiryDate: string;
+  expiryDate?: string;
+  expiryDates?: string;
   CE?: NseOptionLeg;
   PE?: NseOptionLeg;
 }
@@ -789,6 +957,11 @@ interface NseOptionChainResponse {
     CE?: { totOI?: number; totVol?: number };
     PE?: { totOI?: number; totVol?: number };
   };
+}
+
+interface NseContractInfoResponse {
+  expiryDates?: string[];
+  records?: { expiryDates?: string[] };
 }
 
 interface NseEquityQuoteResponse {

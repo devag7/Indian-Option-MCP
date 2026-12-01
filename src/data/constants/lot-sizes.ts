@@ -21,10 +21,13 @@
  *
  * These are traded on the NFO segment and are cash-settled.
  */
+// NSE index lots per the revision effective from the Jan 2026 series
+// (NIFTY 75→65, BANKNIFTY 35→30, FINNIFTY 65→60, MIDCPNIFTY 140→120).
+// BSE values (SENSEX, BANKEX) have not been re-verified.
 const INDEX_LOT_SIZES: Record<string, number> = {
-  NIFTY: 75,
+  NIFTY: 65,
   BANKNIFTY: 30,
-  FINNIFTY: 40,
+  FINNIFTY: 60,
   MIDCPNIFTY: 120,
   NIFTYNXT50: 25,
   SENSEX: 10,

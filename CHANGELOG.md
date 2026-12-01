@@ -4,6 +4,37 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.2.0] - 2026-11-30
+
+### Fixed
+- **Live data unavailable (#2)** — NSE retired `/api/option-chain-indices` and `/api/option-chain-equities`. The provider now uses the current flow: `/api/option-chain-contract-info` for the expiry list, then `/api/option-chain-v3` for the chain. The legacy endpoint and the `liveEquity-derivatives` feed remain as fallbacks.
+- **Wrong expiry dates (#2)** — expiry rules updated for the SEBI/NSE change effective 1 Sep 2025: NIFTY weekly and all NSE monthlies expire on **Tuesday** (monthly = last Tuesday); SENSEX weekly/monthly on Thursday. BANKNIFTY/FINNIFTY/MIDCPNIFTY are monthly only. Holidays move expiry to the previous trading day (24 Nov 2026 → Mon 23 Nov).
+- **Holiday calendar** — two conflicting, partly guessed 2026 lists replaced by one verified list (`src/data/constants/nse-holidays.ts`). The old list closed the market on 30 Nov 2026 (a trading day) and missed 24 Nov 2026 (Guru Nanak Jayanti). Fixed national holidays apply to years not yet bundled.
+- **Index lot sizes** — NIFTY 75→65 and FINNIFTY 40→60 (NSE revision effective from the Jan 2026 series). Affects margin, payoff and position-sizing tools.
+- **Session warm-up** — cookies are now collected from the home page *and* the option-chain page with a pinned User-Agent, as Akamai expects.
+- **Error messages** — failures list every attempt and say plainly when NSE is blocking the IP (cloud servers, VPNs), suggesting a residential network or the Zerodha provider.
+
+- **`market_overview` ATM IV** was shown 100× too high (NSE already reports IV in percent).
+- **Startup no longer fails when NSE blocks the network** — initialisation errors are logged and the archive fallback takes over.
+
+### Added — NSE archives integration
+- **Official NSE end-of-day archives** (`nsearchives.nseindia.com`) as a built-in data source. Unlike the live API they are not IP-blocked, so the server now answers from cloud servers, VPNs and after hours.
+- **EOD option-chain fallback** (tier 4) built from the F&O bhavcopy, with IV solved from closing prices; responses are labelled as end-of-day.
+- **`get_price_history`** — daily OHLCV for NSE indices (incl. India VIX) and stocks.
+- **`historical_volatility`** — HV 10/20/60, Parkinson HV, HV percentile, India VIX, ATM IV and an IV/HV verdict.
+- **Live lot sizes** — `lot_size` reads the current lot from the latest F&O bhavcopy, falling back to the bundled table.
+- **Index/equity quote fallback** — quotes fall back to the last archive close when the live API is unavailable.
+- **Circuit breaker** — after NSE refuses the IP, the live API is skipped for 10 minutes, so fallbacks answer in milliseconds instead of ~45 s of retries.
+- **Disk cache** for archive files (`INDIAN_OPTION_MCP_CACHE_DIR`), with retries for the CDN's 403 throttling and explicit reporting of any sessions that could not be downloaded (volatility skips returns across such gaps).
+
+### Changed
+- `next_expiry` returns ISO date + weekday and explains when a weekly was requested for a monthly-only symbol.
+- `get_expiry_dates` reads the live contract list directly (one request instead of a full chain).
+- CI runs on Node 20, 22 and 24; release workflow skips npm publish when the version already exists and fails clearly when `NPM_TOKEN` is missing.
+
+### Added
+- Tests for the expiry calendar, NSE provider, archives, EOD chain and volatility engine (mocked `fetch`): 43 tests total.
+
 ## [1.1.0] - 2026-06-05
 
 ### Added

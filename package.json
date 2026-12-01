@@ -1,6 +1,6 @@
 {
   "name": "indian-option-mcp",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Model Context Protocol server for Indian options market analysis \u2014 real-time option chains, Greeks, strategy building, and payoff analysis for NSE/NFO derivatives. Works with Claude Desktop.",
   "type": "module",
   "main": "./dist/bundle.mjs",
