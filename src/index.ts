@@ -6,13 +6,13 @@
  */
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { createServer } from './server.js';
+import { createServer, SERVER_VERSION } from './server.js';
 
 async function main(): Promise<void> {
   const server = createServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error('🇮🇳 Indian Option MCP Server v1.1.0 running on stdio');
+  console.error(`🇮🇳 Indian Option MCP Server v${SERVER_VERSION} running on stdio`);
   console.error('   Data provider: ' + (process.env.DATA_PROVIDER || 'nse'));
 }
 

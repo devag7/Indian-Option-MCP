@@ -69,10 +69,13 @@ async function ensureProvider(): Promise<void> {
   await providerInitPromise;
 }
 
+/** Server version; keep in step with package.json and server.json. */
+export const SERVER_VERSION = '1.2.0';
+
 export function createServer(): McpServer {
   const server = new McpServer({
     name: 'indian-option-mcp',
-    version: '1.2.0',
+    version: SERVER_VERSION,
   });
 
   // Fire-and-forget: start init in background (but don't block server startup)

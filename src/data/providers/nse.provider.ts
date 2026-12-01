@@ -157,6 +157,20 @@ export class NSEProvider extends BaseProvider {
   }
   private lastRequestAt = 0;
 
+  /**
+   * Whether API calls carry the warm-up session cookies. Some NSE edge nodes
+   * reset every request that carries them (Node reports "fetch failed",
+   * ERR_HTTP2_STREAM_ERROR) while answering the same request without cookies,
+   * so the first failure with cookies retries without them and the working
+   * mode is kept. A refusal without cookies switches them back on.
+   */
+  private sendCookies = true;
+
+  private disableCookies(reason: string): void {
+    this.sendCookies = false;
+    console.error(`[NSE] Request with session cookies failed (${reason}); retrying without cookies.`);
+  }
+
   /** Queue that serialises requests so the rate-limit is enforced. */
   private requestQueue: Promise<unknown> = Promise.resolve();
 
@@ -213,7 +227,8 @@ export class NSEProvider extends BaseProvider {
           signal: controller.signal,
         });
         lastStatus = res.status;
-        if (page === '/' && res.status === 403) this.markBlocked('HTTP 403 on home page');
+        // A 403 on the home page alone is not a block: NSE refuses some
+        // User-Agents there while its JSON API still answers them.
         await res.arrayBuffer().catch(() => undefined); // drain body
         const setCookies = res.headers.getSetCookie?.() ?? [];
         const list = setCookies.length
@@ -250,8 +265,13 @@ export class NSEProvider extends BaseProvider {
   }
 
   private async ensureSession(): Promise<void> {
-    if (this.isSessionStale()) {
+    if (!this.isSessionStale()) return;
+    try {
       await this.refreshSession();
+    } catch (err: unknown) {
+      // The JSON API often answers without a session; try it anyway.
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[NSE] ${msg}; calling the API without a session.`);
     }
   }
 
@@ -290,6 +310,7 @@ export class NSEProvider extends BaseProvider {
       }
 
       const url = `${NSE_BASE}${path}`;
+      const withCookies = this.sendCookies && !!this.session?.cookies;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
@@ -306,7 +327,7 @@ export class NSEProvider extends BaseProvider {
             'Sec-Fetch-Site': 'same-origin',
             'Sec-Fetch-Mode': 'cors',
             'X-Requested-With': 'XMLHttpRequest',
-            Cookie: this.session?.cookies ?? '',
+            ...(withCookies ? { Cookie: this.session!.cookies } : {}),
           },
           redirect: 'follow',
           signal: controller.signal,
@@ -314,10 +335,16 @@ export class NSEProvider extends BaseProvider {
 
         // 401/403 ⇒ session expired — refresh and retry.
         if (res.status === 401 || res.status === 403) {
+          if (withCookies) {
+            lastError = new Error(`HTTP ${res.status}`);
+            this.disableCookies(lastError.message);
+            continue;
+          }
           if (attempt >= 2) {
             lastError = new Error(`HTTP ${res.status}`);
             break;
           }
+          this.sendCookies = true;
           console.error(
             `[NSE] ${res.status} on ${path} – refreshing session (attempt ${attempt}/${MAX_RETRIES}).`,
           );
@@ -353,6 +380,12 @@ export class NSEProvider extends BaseProvider {
           text.trimStart().startsWith('<!') ||
           text.trimStart().startsWith('<html')
         ) {
+          if (withCookies) {
+            lastError = new Error('NSE returned HTML instead of JSON (blocked)');
+            this.disableCookies('HTML instead of JSON');
+            continue;
+          }
+          this.sendCookies = true;
           console.error(
             `[NSE] Got HTML instead of JSON on ${path} — likely blocked. Refreshing session (attempt ${attempt}/${MAX_RETRIES}).`,
           );
@@ -375,6 +408,10 @@ export class NSEProvider extends BaseProvider {
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         lastError = new Error(msg);
+        if (withCookies && !controller.signal.aborted) {
+          this.disableCookies(msg);
+          continue;
+        }
         console.error(
           `[NSE] Fetch error on ${path}: ${msg} (attempt ${attempt}/${MAX_RETRIES}).`,
         );

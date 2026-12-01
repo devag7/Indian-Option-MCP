@@ -114,6 +114,45 @@ describe('NSEProvider', () => {
     await expect(p.getOptionChain('NIFTY')).rejects.toThrow(/refusing this connection.*DATA_PROVIDER=zerodha/s);
   });
 
+  it('retries without session cookies when requests carrying them fail, and keeps that mode', async () => {
+    const sent: Array<{ url: string; cookie: string | undefined }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const cookie = (init?.headers as Record<string, string> | undefined)?.Cookie;
+      sent.push({ url, cookie });
+      if (!url.includes('/api/')) return page();
+      // Edge node resets any request that carries the session cookies.
+      if (cookie) throw new TypeError('fetch failed');
+      if (url.includes('option-chain-contract-info')) return json({ expiryDates: ['01-Dec-2026'] });
+      if (url.includes('option-chain-v3')) return json(V3);
+      return json({}, 404);
+    }));
+    const p = new FastNSE();
+    await p.initialize();
+    const chain = await p.getOptionChain('NIFTY');
+    expect(chain.rows).toHaveLength(2);
+    expect(chain.dataNote).toBeUndefined();
+    const api = sent.filter((c) => c.url.includes('/api/'));
+    expect(api[0]!.cookie).toBe('nsit=abc'); // first try uses the session
+    expect(api.slice(1).every((c) => c.cookie === undefined)).toBe(true); // then cookieless, sticky
+    expect(api).toHaveLength(3); // contract-info (cookie), contract-info, v3
+  });
+
+  it('does not treat a 403 on the home page as a block when the API answers', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith('nseindia.com/')) return new Response('denied', { status: 403 });
+      if (!url.includes('/api/')) return page();
+      if (url.includes('option-chain-contract-info')) return json({ expiryDates: ['01-Dec-2026'] });
+      if (url.includes('option-chain-v3')) return json(V3);
+      return json({}, 404);
+    }));
+    const p = new FastNSE();
+    await p.initialize();
+    const chain = await p.getOptionChain('NIFTY');
+    expect(chain.rows).toHaveLength(2);
+  });
+
   it('short-circuits the live API after a block so fallbacks answer fast', async () => {
     const calls = mockFetch({ 'option-chain': () => json({}, 403), 'liveEquity-derivatives': () => json({}, 403) });
     const p = new FastNSE();
