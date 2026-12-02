@@ -47,7 +47,11 @@
     "scan_high_oi",
     "unusual_activity",
     "get_price_history",
-    "historical_volatility"
+    "historical_volatility",
+    "iv_rank",
+    "fii_dii_positioning",
+    "futures_analysis",
+    "analyze_position"
   ],
   "categories": [
     "finance",

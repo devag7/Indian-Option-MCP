@@ -24,17 +24,18 @@ export function probabilityOfProfit(
   spotPrice: number,
   iv: number,
   daysToExpiry: number,
-  strategyType: 'CREDIT' | 'DEBIT'
+  strategyType: 'CREDIT' | 'DEBIT',
+  r: number = 0.07
 ): number {
   if (breakevens.length === 0 || spotPrice <= 0 || iv <= 0 || daysToExpiry <= 0) return 0;
 
   const T = daysToExpiry / 365;
   const sigma = iv * Math.sqrt(T);
 
-  // Using log-normal distribution: P(S < K) = N((ln(K/S) - σ²/2) / σ)
+  // Risk-neutral log-normal: P(S_T < K) = N(−d2) = N((ln(K/S) − (r − σ²/2)T) / (σ√T))
   function probBelow(targetPrice: number): number {
     if (targetPrice <= 0) return 0;
-    const d = (Math.log(targetPrice / spotPrice) - (sigma * sigma) / 2) / sigma;
+    const d = (Math.log(targetPrice / spotPrice) - r * T + (sigma * sigma) / 2) / sigma;
     return normCDF(d);
   }
 

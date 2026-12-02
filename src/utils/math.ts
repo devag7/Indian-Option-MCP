@@ -13,8 +13,8 @@ export function normPDF(x: number): number {
 
 /**
  * Standard normal cumulative distribution function (CDF).
- * Uses the Abramowitz & Stegun approximation (formula 26.2.17).
- * Accuracy: |error| < 7.5 × 10⁻⁸
+ * Uses the Abramowitz & Stegun erf approximation (formula 7.1.26).
+ * Accuracy: |error| < 1.5 × 10⁻⁷
  */
 export function normCDF(x: number): number {
   if (x > 10) return 1;
@@ -28,9 +28,10 @@ export function normCDF(x: number): number {
   const p = 0.3275911;
 
   const sign = x < 0 ? -1 : 1;
-  const absX = Math.abs(x);
+  // A&S 7.1.26 approximates erf; Φ(x) = ½(1 + erf(x/√2)).
+  const absX = Math.abs(x) / Math.SQRT2;
   const t = 1.0 / (1.0 + p * absX);
-  const y = 1.0 - ((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t * Math.exp(-absX * absX / 2.0);
+  const y = 1.0 - ((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t * Math.exp(-absX * absX);
 
   return 0.5 * (1.0 + sign * y);
 }

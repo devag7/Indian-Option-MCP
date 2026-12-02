@@ -165,7 +165,7 @@ export function detectOIActivity(
 // ─── OI Distribution Analysis ────────────────────────────────────────────────
 
 /** Number of top strikes to include in analysis */
-const TOP_N = 5;
+const TOP_N = 50;
 
 /**
  * Analyze OI distribution across an option chain to identify

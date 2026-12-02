@@ -131,6 +131,12 @@ function serialiseJar(jar: Map<string, string>): string {
 
 // ── Provider ──────────────────────────────────────────────────────────────
 
+
+/** The requested expiry is not in NSE's live contract list for the symbol. */
+export class ExpiryNotListedError extends Error {
+  override name = 'ExpiryNotListedError';
+}
+
 export class NSEProvider extends BaseProvider {
   readonly name = 'nse';
 
@@ -451,6 +457,9 @@ export class NSEProvider extends BaseProvider {
       if (chain.rows.length) return chain;
       failures.push('v3: empty response');
     } catch (err: unknown) {
+      // NSE answered and the expiry does not exist: the fallbacks would
+      // silently serve a different expiry, so stop here.
+      if (err instanceof ExpiryNotListedError) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       failures.push(`v3: ${msg}`);
       console.error(`[NSE] option-chain-v3 failed: ${msg} — trying legacy endpoint.`);
@@ -518,7 +527,7 @@ export class NSEProvider extends BaseProvider {
     const expiries = await this.getContractExpiries(symbol);
     const target = expiryDate ? toNSEDate(expiryDate) : expiries[0]!;
     if (expiryDate && !expiries.some((e) => parseNSEDate(e) === parseNSEDate(target))) {
-      throw new Error(
+      throw new ExpiryNotListedError(
         `expiry ${expiryDate} is not listed for ${symbol}; available: ${expiries.map(parseNSEDate).join(', ')}`,
       );
     }

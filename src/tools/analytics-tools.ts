@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type { OptionChainData } from '../data/providers/base.provider.js';
 import { nseArchives } from '../data/providers/nse-archives.js';
 import { ivHistory } from '../data/iv-history.js';
-import { getLotSize as staticLotSize } from '../data/constants/lot-sizes.js';
+import { resolveLotSize, assertFnOSymbol } from '../data/lot-size.js';
 import { toDateKey, todayIST } from '../data/constants/expiry-calendar.js';
 import { atmIvFromQuotes, pickExpiry, MIN_DAYS } from '../engine/atm-iv.js';
 import { calculateIVRank, calculateIVPercentile } from '../engine/iv-surface.js';
@@ -19,6 +19,7 @@ import { analyzeFutures } from '../engine/futures.js';
 import { summarizeParticipants } from '../engine/participants.js';
 import { analyzePosition, yearsUntil, type PositionLeg } from '../engine/position.js';
 import { formatCurrency, formatNumber } from '../utils/format.js';
+import { expiryDateKey } from '../utils/date.js';
 
 const R = 0.07;
 const IV_BUDGET_MS = 30_000;
@@ -28,12 +29,6 @@ type GetChain = (symbol: string, expiry?: string) => Promise<OptionChainData>;
 const text = (lines: string[]) => ({ content: [{ type: 'text' as const, text: lines.join('\n') }] });
 const signed = (n: number, d = 0) => `${n > 0 ? '+' : ''}${formatNumber(n, d)}`;
 const normSymbol = (s: string) => (s.toUpperCase().trim() === 'NIFTY 50' ? 'NIFTY' : s.toUpperCase().trim());
-
-async function lotSizeFor(symbol: string): Promise<number> {
-  const live = await nseArchives.getLotSize(symbol).catch(() => undefined);
-  if (live) return live.lotSize;
-  return staticLotSize(symbol);
-}
 
 /** Today's ATM IV from the live chain, by the same method as the history. */
 async function liveAtmIv(getChain: GetChain, symbol: string): Promise<{ iv: number; expiry: string; strike: number } | null> {
@@ -58,11 +53,12 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
     'iv_rank',
     'IV rank and IV percentile for an Indian F&O underlying: where today\'s at-the-money implied volatility sits against its own history (default one year). Rank = position between the period low and high (0-100); percentile = share of sessions with lower IV. History comes from official NSE F&O bhavcopies, measured the same way every day (nearest expiry at least 7 days out, ATM call/put average). For NIFTY it also ranks India VIX. The first call for a long lookback downloads many files and may return partial coverage; calling again continues.',
     {
-      symbol: z.string().describe('Underlying, e.g. NIFTY, BANKNIFTY, RELIANCE'),
+      symbol: z.string().trim().min(1).max(30).describe('Underlying, e.g. NIFTY, BANKNIFTY, RELIANCE'),
       lookback_days: z.number().int().min(20).max(400).optional().describe('Trading sessions of history (default 252 ≈ 1 year)'),
     },
     async ({ symbol, lookback_days }) => {
       const sym = normSymbol(symbol);
+      await assertFnOSymbol(sym);
       const sessions = lookback_days ?? 252;
       const [series, live] = await Promise.all([
         ivHistory.getSeries(sym, sessions, IV_BUDGET_MS),
@@ -76,7 +72,12 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
           `Not enough IV history yet: ${history.length} sessions with ${sym} options found ` +
             `(${series.sessionsLoaded} of ${sessions} sessions loaded${series.partial ? ', download still in progress — call again to continue' : ''}).`,
         );
-        if (!series.partial && series.sessionsLoaded > 0) lines.push(`${sym} may not have traded options over this period.`);
+        if (!series.partial && series.sessionsLoaded > 0) {
+          if (!history.length) {
+            return { ...text([...lines, `${sym} has no options in the NSE F&O bhavcopies for this period — check the symbol (e.g. NIFTY, BANKNIFTY, RELIANCE).`]), isError: true as const };
+          }
+          lines.push(`${sym} may not have traded options over this period.`);
+        }
         return text(lines);
       }
       const last = series.points[series.points.length - 1]!;
@@ -171,7 +172,7 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
     'futures_analysis',
     'Futures analysis for an Indian F&O underlying from the latest NSE F&O bhavcopy (end of day): price and change per expiry, basis (premium/discount to spot), annualised cost of carry, open interest and its change in contracts, OI build-up (long build-up, short build-up, short covering, long unwinding) and rollover (share of OI beyond the near month).',
     {
-      symbol: z.string().describe('Underlying, e.g. NIFTY, BANKNIFTY, RELIANCE'),
+      symbol: z.string().trim().min(1).max(30).describe('Underlying, e.g. NIFTY, BANKNIFTY, RELIANCE'),
     },
     async ({ symbol }) => {
       const bhav = await nseArchives.latestFoBhavcopy();
@@ -208,12 +209,12 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
     'analyze_position',
     'Analyse an open position you hold (options and/or futures, any expiries): live mark-to-market P&L per leg, net delta, gamma, theta (₹/day) and vega (₹ per IV point), P&L if spot moves ±1–5% now and at expiry, breakevens and max profit/loss at the nearest expiry. Read-only: nothing is stored and no orders are placed.',
     {
-      symbol: z.string().describe('Underlying, e.g. NIFTY, BANKNIFTY, RELIANCE'),
+      symbol: z.string().trim().min(1).max(30).describe('Underlying, e.g. NIFTY, BANKNIFTY, RELIANCE'),
       legs: z.array(legSchema).min(1).max(12).describe('Position legs with your entry prices'),
     },
     async ({ symbol, legs }) => {
       const sym = normSymbol(symbol);
-      const lotSize = await lotSizeFor(sym);
+      const lotSize = await resolveLotSize(sym);
       const base = await getChain(sym);
       const spot = base.underlyingValue;
       const now = Date.now();
@@ -237,7 +238,7 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
           const bhav = await nseArchives.latestFoBhavcopy();
           const futs = analyzeFutures(bhav.rows, sym, bhav.date).contracts.map((c) => c.expiry);
           // Futures expire monthly: match on the month (YYYY-MM), default the near month.
-          const month = l.expiry?.match(/^\d{4}-\d{2}/)?.[0];
+          const month = l.expiry ? expiryDateKey(l.expiry).slice(0, 7) : undefined;
           const expiry = month ? futs.find((e) => e.startsWith(month)) : futs[0];
           if (!expiry) throw new Error(`${label}: no ${sym} future for ${l.expiry}; available: ${futs.join(', ')}`);
           const fair = spot * Math.exp(R * yearsUntil(expiry, now));

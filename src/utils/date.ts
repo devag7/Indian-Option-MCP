@@ -83,15 +83,45 @@ export function previousTradingDay(date: Date): Date {
 }
 
 /**
- * Calendar days to expiry from today (IST).
+ * Normalise an expiry string ("2026-12-29", "29-Dec-2026", "29-DEC-2026") to
+ * YYYY-MM-DD without going through the host time zone. Throws on bad input.
  */
-export function daysToExpiry(expiryDate: Date | string): number {
-  const expiry = typeof expiryDate === 'string' ? parseExpiryDate(expiryDate) : expiryDate;
-  const now = nowIST();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const expiryStart = new Date(expiry.getFullYear(), expiry.getMonth(), expiry.getDate());
-  const diffMs = expiryStart.getTime() - todayStart.getTime();
-  return Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+export function expiryDateKey(dateStr: string): string {
+  const s = dateStr.trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const nse = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(s);
+  let y: number, m: number, d: number;
+  if (iso) {
+    [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  } else if (nse && months.includes(nse[2]!.toLowerCase())) {
+    [y, m, d] = [Number(nse[3]), months.indexOf(nse[2]!.toLowerCase()) + 1, Number(nse[1])];
+  } else {
+    throw new Error(`Unable to parse date "${dateStr}"; use YYYY-MM-DD or DD-Mon-YYYY`);
+  }
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    throw new Error(`Invalid date "${dateStr}"`);
+  }
+  return dt.toISOString().slice(0, 10);
+}
+
+/** Today's date in IST as YYYY-MM-DD, independent of the host time zone. */
+export function todayKeyIST(now: Date = new Date()): string {
+  return new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+}
+
+/**
+ * Calendar days to expiry from today (IST). Computed on date keys so the
+ * result does not depend on the host time zone (a UTC server used to be one
+ * day short).
+ */
+export function daysToExpiry(expiryDate: Date | string, now: Date = new Date()): number {
+  const key = typeof expiryDate === 'string'
+    ? expiryDateKey(expiryDate)
+    : new Date(expiryDate.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+  const diffMs = Date.parse(`${key}T00:00:00Z`) - Date.parse(`${todayKeyIST(now)}T00:00:00Z`);
+  return Math.max(0, Math.round(diffMs / 86_400_000));
 }
 
 /**

@@ -55,7 +55,7 @@ const round = (n: number, d = 2) => Number(n.toFixed(d));
 export function analyzeFutures(rows: readonly FoBhavRow[], symbol: string, date: string): FuturesAnalysis {
   const sym = symbol.toUpperCase().trim() === 'NIFTY 50' ? 'NIFTY' : symbol.toUpperCase().trim();
   const futs = rows
-    .filter((r) => r.symbol === sym && (r.instrument === 'IDF' || r.instrument === 'STF') && r.expiry >= date)
+    .filter((r) => r.symbol === sym && (r.instrument === 'IDF' || r.instrument === 'STF') && r.expiry > date) // contracts expiring on `date` are settled
     .sort((a, b) => a.expiry.localeCompare(b.expiry));
   if (!futs.length) throw new Error(`${sym} has no futures in the ${date} F&O bhavcopy — is it an F&O underlying?`);
 
