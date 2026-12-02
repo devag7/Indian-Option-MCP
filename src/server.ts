@@ -478,6 +478,12 @@ export function createServer(): McpServer {
         action: l.action,
         expiry: l.expiry,
       }));
+      // These strategies protect or monetise underlying you already hold:
+      // model one lot bought at spot (a zero-strike call pays S − spot).
+      const holdsUnderlying = ['covered_call', 'collar', 'protective_put'].includes(template.name);
+      if (holdsUnderlying) {
+        payoffLegs.push({ type: 'CE', strike: 0, premium: spot, qty: 1, action: 'BUY', expiry: chain.expiryDate });
+      }
 
       const payoff = calculatePayoffAtExpiry(
         payoffLegs,
@@ -504,6 +510,7 @@ export function createServer(): McpServer {
         '',
         '📐 Legs:',
         ...legs.map(l => `  ${l.action === 'BUY' ? '🟢 BUY' : '🔴 SELL'} ${l.qty}x ${l.type} ${l.strike} @ ₹${l.premium.toFixed(2)}`),
+        ...(holdsUnderlying ? [`  📦 HOLD 1 lot of ${symbol.toUpperCase()} bought at spot ₹${formatNumber(spot)} (assumed; P&L below includes it)`] : []),
         '',
         `💰 Net Premium: ${isCredit ? '🟢 Credit' : '🔴 Debit'} ₹${Math.abs(netPremium).toFixed(2)} per share`,
         `   Per Lot: ${formatCurrency(Math.abs(netPremium) * lotSize)}`,

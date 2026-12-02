@@ -146,6 +146,23 @@ async function runCase(name, input, opts = {}) {
   const list = await rpc('tools/list', {}, 15_000);
   const tools = list.result.tools.map((t) => t.name);
   console.log(`server ${init.result.serverInfo.name} ${init.result.serverInfo.version}: ${tools.length} tools`);
+  if (!init.result.instructions) failures.push('initialize: no server instructions');
+  for (const t of list.result.tools) {
+    if (!t.title) failures.push(`${t.name}: no title in tools/list`);
+    if (t.annotations?.readOnlyHint !== true) failures.push(`${t.name}: readOnlyHint not true in tools/list`);
+  }
+  const prompts = await rpc('prompts/list', {}, 15_000);
+  for (const p of prompts.result?.prompts ?? []) {
+    const args = Object.fromEntries((p.arguments ?? []).filter((a) => a.required).map((a) => [a.name, a.name === 'outlook' ? 'neutral' : 'NIFTY']));
+    const got = await rpc('prompts/get', { name: p.name, arguments: args }, 15_000);
+    if (!got.result?.messages?.length) failures.push(`prompt ${p.name}: ${JSON.stringify(got.error ?? got).slice(0, 150)}`);
+  }
+  if (!prompts.result?.prompts?.length) failures.push('prompts/list returned no prompts');
+  const res = await rpc('resources/read', { uri: 'market://status' }, 15_000);
+  const c = res.result?.contents?.[0];
+  if (!c || c.mimeType !== 'application/json' || !JSON.parse(c.text).message) failures.push(`resources/read market://status: ${JSON.stringify(res).slice(0, 150)}`);
+  console.log(`checked ${prompts.result?.prompts?.length ?? 0} prompts and 1 resource`);
+
   const covered = new Set(CASES.map((c) => c[0]));
   for (const t of tools) if (!covered.has(t)) failures.push(`${t}: no smoke case`);
 
@@ -165,6 +182,29 @@ async function runCase(name, input, opts = {}) {
       continue;
     }
     await runCase(name, input, opts ?? {});
+  }
+
+  // Every named strategy on NIFTY, and a few on the other indices.
+  if (!only || only.includes('all_strategies')) {
+    const names = [...textOf(await rpc('tools/call', { name: 'list_strategies', arguments: {} })).matchAll(/•\s+([a-z_]+)\s/g)].map((m) => m[1]);
+    console.log(`\nall ${names.length} strategies on NIFTY:`);
+    for (const n of names) {
+      const r = await runCase('build_strategy', { symbol: 'NIFTY', strategy_name: n });
+      if (r && !r.isErr) {
+        const templ = r.text.match(/📖 Max Profit: (.*)\n📖 Max Loss: (.*)/);
+        const shown = r.text.match(/Max Profit: (.*)\n.*Max Loss:\s+(.*)/);
+        if (templ && shown) {
+          const unlimitedShown = [/Unlimited/.test(shown[1]), /Unlimited/.test(shown[2])];
+          const unlimitedTempl = [/Unlimited|large/i.test(templ[1]), /Unlimited/i.test(templ[2])];
+          if (unlimitedShown[0] !== unlimitedTempl[0] || unlimitedShown[1] !== unlimitedTempl[1]) {
+            console.log(`   ⚠ ${n}: shown "${shown[1]}" / "${shown[2]}" vs template "${templ[1]}" / "${templ[2]}"`);
+          }
+        }
+      }
+    }
+    for (const sym of ['BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY']) {
+      await runCase('build_strategy', { symbol: sym, strategy_name: 'iron_condor' });
+    }
   }
 
   if (stdoutJunk.length) failures.push(`stdout carried ${stdoutJunk.length} non JSON-RPC line(s): ${stdoutJunk.slice(0, 3).join(' | ')}`);

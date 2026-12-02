@@ -24,6 +24,7 @@ Full audit: every tool was called end to end through the built bundle (`pnpm run
 - **`custom_strategy` / `build_strategy`** priced strikes with no traded price at ₹0; stocks assumed a 50-point strike gap; calendar spreads were two identical legs that always cancelled. Calendar spreads now buy the next expiry and are valued with Black-Scholes at the near expiry.
 - `highest_oi_strikes` ignored `top_n` above 5; 3-leg margin estimates treated any 3 legs as a butterfly; the PCR thresholds in the text did not match the ones used.
 - Unknown symbols failed after ~22 s of retries; they now fail at once.
+- `build_strategy` covered call, collar and protective put now include the held lot of the underlying in their payoff (a covered call showed unlimited loss).
 
 ### Changed
 - Every tool has a title and MCP annotations (`readOnlyHint`, `openWorldHint`, …); the server sends `instructions` (data source, units, not investment advice).
