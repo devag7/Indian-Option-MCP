@@ -170,3 +170,39 @@ describe('parity-implied spot', () => {
     expect(parityImpliedSpot(legs.slice(0, 2), 26150.55, 1 / 365)).toBe(26150.55); // too few strikes → index close
   });
 });
+
+describe('NseArchives participant OI and transient bhavcopy', () => {
+  const poi = (fiiLong: number) =>
+    '""Participant wise Open Interest"",,,,,,,,,,,,,,\n' +
+    'Client Type,Future Index Long,Future Index Short,Future Stock Long,Future Stock Short,Option Index Call Long,Option Index Put Long,Option Index Call Short,Option Index Put Short,Option Stock Call Long,Option Stock Put Long,Option Stock Call Short,Option Stock Put Short,Total Long Contracts,Total Short Contracts\n' +
+    `FII,${fiiLong},100,0,0,0,0,0,0,0,0,0,0,0,0\nTOTAL,1,1,1,1,1,1,1,1,1,1,1,1,1,1\n`;
+
+  it('skips an unpublished day and returns the two latest files, newest first', async () => {
+    const urls: string[] = [];
+    const a = new NseArchives(async (url) => {
+      urls.push(url);
+      if (url.endsWith('fao_participant_oi_01122026.csv')) return new Response('nope', { status: 403 }); // today, not out yet
+      if (url.endsWith('fao_participant_oi_30112026.csv')) return new Response(poi(300));
+      if (url.endsWith('fao_participant_oi_27112026.csv')) return new Response(poi(270));
+      return new Response('', { status: 404 });
+    }, null);
+    a.retryDelayMs = 0;
+    const [latest, prev] = await a.latestParticipantOI(2, new Date('2026-12-01T12:00:00Z'));
+    expect(latest!.date).toBe('2026-11-30');
+    expect(latest!.rows[0]!.futIndexLong).toBe(300);
+    expect(prev!.date).toBe('2026-11-27');
+  });
+
+  it('reads previous close and does not keep transient bhavcopies in memory', async () => {
+    let calls = 0;
+    const a = new NseArchives(async () => {
+      calls++;
+      return new Response(zip('fo.csv', FO_CSV));
+    }, null);
+    const b1 = await a.fetchFoBhavcopyTransient('2026-11-27');
+    await a.fetchFoBhavcopyTransient('2026-11-27');
+    expect(calls).toBe(2);
+    expect(b1!.rows[0]!.prevClose).toBe(0);
+    expect(b1!.rows.find((r) => r.instrument === 'IDF')!.close).toBe(25700);
+  });
+});

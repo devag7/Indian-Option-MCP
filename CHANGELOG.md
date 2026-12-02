@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-02
+
+### Added
+- **`iv_rank`** - IV rank and IV percentile of today's ATM IV against its own history (default 252 sessions). History is built from NSE F&O bhavcopies with one fixed method (nearest expiry at least 7 days out, ATM call/put average at the put-call-parity level); each session is reduced to a small JSON file of ATM IVs for every underlying and cached, so the ~1.2 MB bhavcopies are not kept. A cold year is filled over a few calls within a 30 s budget each, and the output states coverage. NIFTY also gets India VIX rank and percentile.
+- **`fii_dii_positioning`** - FII, DII, Pro and Client positioning from NSE's participant-wise open interest file: index futures long/short/net and long share, index call and put net, stock futures net, each with the change since the previous file.
+- **`futures_analysis`** - per expiry: futures close and change, basis to spot, annualised cost of carry, OI and change in contracts, OI build-up label, and rollover (share of OI beyond the near month). End of day, from the F&O bhavcopy.
+- **`analyze_position`** - analyse an open position (options and futures, mixed expiries): live mark-to-market per leg, net delta/gamma/theta (₹/day)/vega (₹ per IV point), spot scenarios now and at the nearest expiry, breakevens and max profit/loss. Legs whose IV cannot be solved are flagged instead of showing zero Greeks.
+
+### Changed
+- New tools live in `src/tools/analytics-tools.ts` with their maths in `src/engine/` (`atm-iv`, `futures`, `participants`, `position`), keeping `server.ts` from growing further.
+- The F&O bhavcopy parser now reads each contract's previous close.
+
 ## [1.2.1] - 2026-12-02
 
 ### Fixed

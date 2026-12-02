@@ -44,6 +44,7 @@ import { formatCurrency, formatNumber, formatPercent, formatLargeNumber, formatO
 
 // Types — use the provider's own interface, not the model
 import type { OptionChainData, OptionData } from './data/providers/base.provider.js';
+import { registerAnalyticsTools } from './tools/analytics-tools.js';
 
 const provider = createDataProvider();
 const chainCache = new MemoryCache<OptionChainData>({ maxSize: 50, ttlMs: 10000 });
@@ -70,7 +71,7 @@ async function ensureProvider(): Promise<void> {
 }
 
 /** Server version; keep in step with package.json and server.json. */
-export const SERVER_VERSION = '1.2.1';
+export const SERVER_VERSION = '1.3.0';
 
 export function createServer(): McpServer {
   const server = new McpServer({
@@ -87,6 +88,8 @@ export function createServer(): McpServer {
     const key = `${symbol}:${expiry || 'nearest'}`;
     return chainCache.getOrFetch(key, () => provider.getOptionChain(symbol, expiry));
   }
+
+  registerAnalyticsTools(server, getChain);
 
   // Helper: get index info (strike interval etc)
   function getStrikeInterval(symbol: string): number {
