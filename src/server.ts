@@ -40,7 +40,7 @@ import { INDICES, getIndexByTradingSymbol } from './data/constants/indices.js';
 
 // Utils
 import { daysToExpiry, isMarketOpen, getMarketStatusInfo } from './utils/date.js';
-import { formatCurrency, formatNumber, formatPercent, formatLargeNumber, formatOI } from './utils/format.js';
+import { formatCurrency, formatNumber, formatPercent, formatLargeNumber, formatOI, nearestStrike } from './utils/format.js';
 
 // Types — use the provider's own interface, not the model
 import type { OptionChainData, OptionData } from './data/providers/base.provider.js';
@@ -128,23 +128,27 @@ export function createServer(): McpServer {
         `⏰ Last Updated: ${chain.timestamp}`,
         ...(chain.dataNote ? [`ℹ️ ${chain.dataNote}`] : []),
         '',
+        'OI, change in OI and volume are in contracts (lots).',
+        '',
         'CALLS                                    |  Strike  |                                    PUTS',
         'OI        Chg OI    Volume   IV%     LTP  |          |  LTP     IV%    Volume   Chg OI      OI',
         '-'.repeat(105),
       ];
 
+      // Mark exactly one strike: the listed strike nearest to spot.
+      const atmStrike = nearestStrike(filteredData.map((r) => r.strikePrice), spotPrice);
       for (const row of filteredData.sort((a, b) => a.strikePrice - b.strikePrice)) {
-        const isATM = Math.abs(row.strikePrice - spotPrice) <= getStrikeInterval(symbol.toUpperCase()) / 2;
+        const isATM = row.strikePrice === atmStrike;
         const marker = isATM ? '→' : ' ';
 
         const ce = row.CE;
         const pe = row.PE;
 
         const ceStr = ce
-          ? `${formatOI(ce.openInterest).padStart(8)} ${(ce.changeinOpenInterest >= 0 ? '+' : '') + formatOI(ce.changeinOpenInterest).padStart(7)} ${formatOI(ce.totalTradedVolume).padStart(8)} ${(ce.impliedVolatility?.toFixed(1) || '-').padStart(6)} ${ce.lastPrice.toFixed(2).padStart(8)}`
+          ? `${formatOI(ce.openInterest).padStart(8)} ${((ce.changeinOpenInterest > 0 ? '+' : '') + formatOI(ce.changeinOpenInterest)).padStart(8)} ${formatOI(ce.totalTradedVolume).padStart(8)} ${(ce.impliedVolatility?.toFixed(1) || '-').padStart(6)} ${ce.lastPrice.toFixed(2).padStart(8)}`
           : ' '.repeat(45);
         const peStr = pe
-          ? `${pe.lastPrice.toFixed(2).padEnd(8)} ${(pe.impliedVolatility?.toFixed(1) || '-').padEnd(6)} ${formatOI(pe.totalTradedVolume).padEnd(8)} ${(pe.changeinOpenInterest >= 0 ? '+' : '') + formatOI(pe.changeinOpenInterest).padEnd(7)} ${formatOI(pe.openInterest).padEnd(8)}`
+          ? `${pe.lastPrice.toFixed(2).padEnd(8)} ${(pe.impliedVolatility?.toFixed(1) || '-').padEnd(6)} ${formatOI(pe.totalTradedVolume).padEnd(8)} ${((pe.changeinOpenInterest > 0 ? '+' : '') + formatOI(pe.changeinOpenInterest)).padEnd(8)} ${formatOI(pe.openInterest).padEnd(8)}`
           : '';
 
         lines.push(`${ceStr} |${marker}${row.strikePrice.toString().padStart(7)} | ${peStr}`);

@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Fixed
+- **OI units** - open interest and change in OI are now in contracts from every source, like NSE's own option chain. The end-of-day fallback showed them in shares (the bhavcopy's unit) and the Zerodha provider showed OI and volume in shares, so the same strike read 5.0 K live and 25.32 L after hours. The chain header now states the unit.
+- **ATM marker** - `get_option_chain` marks only the strike nearest to spot. Stocks with 10-point strikes (RELIANCE) had five strikes marked.
+- **Negative change in OI** - printed in full (`-5997160`); it is now abbreviated like positive values (`-59.97 L`), with the sign next to the number.
+
+### Changed
+- **Release workflow** - npm publishing uses trusted publishing (GitHub OIDC) instead of the `NPM_TOKEN` secret.
+- **README image** - rebuilt from a live NSE run (2 Dec 2026), with its HTML source in `docs/social/`.
 ## [1.2.0] - 2026-11-30
 
 ### Fixed
