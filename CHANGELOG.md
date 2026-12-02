@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.1] - 2026-12-02
 
 ### Fixed
 - **OI units** - open interest and change in OI are now in contracts from every source, like NSE's own option chain. The end-of-day fallback showed them in shares (the bhavcopy's unit) and the Zerodha provider showed OI and volume in shares, so the same strike read 5.0 K live and 25.32 L after hours. The chain header now states the unit.

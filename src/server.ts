@@ -70,7 +70,7 @@ async function ensureProvider(): Promise<void> {
 }
 
 /** Server version; keep in step with package.json and server.json. */
-export const SERVER_VERSION = '1.2.0';
+export const SERVER_VERSION = '1.2.1';
 
 export function createServer(): McpServer {
   const server = new McpServer({
