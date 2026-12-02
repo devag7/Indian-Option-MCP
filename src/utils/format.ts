@@ -83,6 +83,7 @@ export function formatGreek(name: string, value: number): string {
  * Format Open Interest with K/L/Cr suffix.
  */
 export function formatOI(oi: number): string {
+  if (oi < 0) return `-${formatOI(-oi)}`;
   if (oi >= 1e7) return `${(oi / 1e7).toFixed(2)} Cr`;
   if (oi >= 1e5) return `${(oi / 1e5).toFixed(2)} L`;
   if (oi >= 1e3) return `${(oi / 1e3).toFixed(1)} K`;
@@ -111,4 +112,13 @@ export function formatPnL(pnl: number): string {
 export function formatRiskReward(ratio: number): string {
   if (!isFinite(ratio)) return 'Unlimited';
   return `1:${ratio.toFixed(2)}`;
+}
+
+/** The strike closest to spot (the at-the-money strike), or undefined for an empty list. */
+export function nearestStrike(strikes: readonly number[], spot: number): number | undefined {
+  let best: number | undefined;
+  for (const k of strikes) {
+    if (best === undefined || Math.abs(k - spot) < Math.abs(best - spot)) best = k;
+  }
+  return best;
 }

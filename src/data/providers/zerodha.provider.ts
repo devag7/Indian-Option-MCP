@@ -338,6 +338,8 @@ export class ZerodhaProvider extends BaseProvider {
 
       const kiteKey = `${inst.exchange}:${inst.tradingSymbol}`;
       const q = quoteMap.get(kiteKey);
+      // Kite quotes OI and volume in units (shares); report contracts like NSE.
+      const lot = inst.lotSize > 0 ? inst.lotSize : 1;
 
       const leg: OptionData = {
         strikePrice: inst.strike,
@@ -348,9 +350,9 @@ export class ZerodhaProvider extends BaseProvider {
         pChange: q?.last_price && q?.previousClose
           ? ((q.last_price - q.previousClose) / q.previousClose) * 100
           : 0,
-        openInterest: q?.oi ?? 0,
-        changeinOpenInterest: q?.oiDayChange ?? 0,
-        totalTradedVolume: q?.volume ?? 0,
+        openInterest: Math.round((q?.oi ?? 0) / lot),
+        changeinOpenInterest: Math.round((q?.oiDayChange ?? 0) / lot),
+        totalTradedVolume: Math.round((q?.volume ?? 0) / lot),
         impliedVolatility: 0, // Kite doesn't provide IV directly
         bidQty: q?.depth?.buy?.[0]?.quantity ?? 0,
         bidPrice: q?.depth?.buy?.[0]?.price ?? 0,

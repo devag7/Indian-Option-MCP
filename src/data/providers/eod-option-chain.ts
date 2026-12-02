@@ -53,6 +53,9 @@ export function parityImpliedSpot(legs: readonly FoBhavRow[], indexClose: number
 
 function toLeg(r: FoBhavRow, spot: number, ivSpot: number, t: number): OptionData {
   const price = legPrice(r);
+  // The bhavcopy reports OI and change in OI in shares but volume in contracts.
+  // Every provider reports contracts, like NSE's own option chain.
+  const lot = r.lotSize > 0 ? r.lotSize : 1;
   const iv = price > 0 && ivSpot > 0 ? calculateIV(price, ivSpot, r.strike, t, RISK_FREE_RATE, r.optionType as 'CE' | 'PE') : null;
   return {
     strikePrice: r.strike,
@@ -61,8 +64,8 @@ function toLeg(r: FoBhavRow, spot: number, ivSpot: number, t: number): OptionDat
     lastPrice: price,
     change: 0,
     pChange: 0,
-    openInterest: r.openInterest,
-    changeinOpenInterest: r.changeInOI,
+    openInterest: Math.round(r.openInterest / lot),
+    changeinOpenInterest: Math.round(r.changeInOI / lot),
     totalTradedVolume: r.volume,
     impliedVolatility: iv ? Number((iv * 100).toFixed(2)) : 0,
     bidQty: 0,
@@ -130,7 +133,7 @@ export function buildEodOptionChain(bhav: FoBhavcopy, symbol: string, expiry?: s
       `End-of-day data for the ${bhav.date} session from the official NSE F&O bhavcopy ` +
       '(live NSE API unavailable from this network). Prices are NSE closing prices; IV is computed from them' +
       (Math.abs(ivSpot - spot) > spot * 0.001
-        ? `, against the put-call-parity level ${ivSpot.toFixed(2)} (option closes lag the index close of ${spot.toFixed(2)}).`
+        ? `, against the put-call-parity level ${ivSpot.toFixed(2)} (option closes lag the underlying close of ${spot.toFixed(2)}).`
         : '.'),
   };
 }

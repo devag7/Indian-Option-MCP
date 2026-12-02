@@ -73,12 +73,16 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
+      # Trusted publishing (OIDC, no NPM_TOKEN) needs Node >= 22.14 and npm >= 11.5.1.
+      # No dependency cache in the release build.
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: pnpm
+          node-version: 24
           registry-url: https://registry.npmjs.org
+
+      - name: Use npm 11.5.1 or later
+        run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -98,14 +102,9 @@ jobs:
 
       - name: Publish to npm
         if: steps.exists.outputs.already == 'false'
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error::NPM_TOKEN secret is not set (Settings → Secrets and variables → Actions)."
-            exit 1
-          fi
-          npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # Authenticates with npm trusted publishing (GitHub OIDC, needs id-token: write).
+        # Set up once on npm: npm trust github indian-option-mcp --file release.yml --repo devag7/Indian-Option-MCP --allow-publish
+        run: npm publish --access public --provenance
 
       - name: Verify published package
         run: |

@@ -110,9 +110,30 @@ describe('EOD option chain', () => {
     const iv = chain.rows[0]!.CE!.impliedVolatility;
     expect(iv).toBeGreaterThan(5);
     expect(iv).toBeLessThan(60);
-    expect(chain.totalPEOpenInterest).toBe(10000);
+    expect(chain.totalPEOpenInterest).toBe(154); // 10,000 shares / lot 65, in contracts
     expect(() => buildEodOptionChain(real, 'NIFTY', '2026-12-08')).toThrow(/not found/);
     expect(() => buildEodOptionChain(bhav as never, 'TCS')).toThrow(/no options/);
+  });
+});
+
+describe('EOD option chain units', () => {
+  it('reports OI and change in OI in contracts, like the live NSE chain', async () => {
+    const { buildEodOptionChain: build } = await import('../data/providers/eod-option-chain.js');
+    // Real 1-Dec-2026 bhavcopy values for NIFTY 8 Dec 26000 CE: OI and change in
+    // shares, volume in contracts. Live next day: OI 1.81 L, change +97.9 K
+    // contracts, so the prior close was about 83.1 K contracts.
+    const row = (optionType: 'CE' | 'PE', openInterest: number, changeInOI: number, volume: number) => ({
+      symbol: 'NIFTY', instrument: 'IDO', expiry: '2026-12-08', strike: 26000, optionType,
+      open: 0, high: 0, low: 0, close: 80, settle: 80, underlying: 25900,
+      openInterest, changeInOI, volume, lotSize: 65,
+    });
+    const chain = build({ date: '2026-12-01', rows: [row('CE', 5_406_830, 2_150_265, 726_996), row('PE', 650_000, -65_000, 1_000)] } as never, 'NIFTY');
+    const ce = chain.rows[0]!.CE!;
+    expect(ce.openInterest).toBe(83_182);
+    expect(ce.changeinOpenInterest).toBe(33_081);
+    expect(ce.totalTradedVolume).toBe(726_996);
+    expect(chain.rows[0]!.PE!.changeinOpenInterest).toBe(-1_000);
+    expect(chain.totalPEOpenInterest).toBe(10_000);
   });
 });
 

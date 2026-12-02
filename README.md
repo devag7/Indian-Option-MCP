@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.png" alt="Asking Claude whether NIFTY weekly options are cheap: it calls historical_volatility and get_option_chain and answers from real NSE data" width="900" />
+  <img src="docs/demo.png" alt="Indian Option MCP: live NIFTY option chain excerpt (spot 25,606.95, 8 Dec expiry, 2 Dec 2026 10:29 IST) with ATM IV 16.1%, HV20 18.6%, IV/HV20 0.87 and India VIX 15.77, from the get_option_chain and historical_volatility tools" width="900" />
 </p>
 
 ---

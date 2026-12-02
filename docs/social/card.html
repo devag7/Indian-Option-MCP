@@ -1,0 +1,101 @@
+<!doctype html>
+<!--
+  Social preview + README hero for Indian Option MCP (1280x640, rendered at 2x).
+  Every number below is real tool output from indian-option-mcp 1.2.0, captured
+  2026-12-02 10:29 IST (get_option_chain NIFTY, historical_volatility NIFTY).
+  Render: see docs/social/README.md
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Geist; src: url(fonts/Geist-Variable.woff2) format("woff2"); font-weight: 100 900; }
+  @font-face { font-family: "Geist Mono"; src: url(fonts/GeistMono-Variable.woff2) format("woff2"); font-weight: 100 900; }
+  :root {
+    --bg: #0d0f12;
+    --panel: #14171c;
+    --line: #262b33;
+    --text: #eceef1;
+    --muted: #8b929c;
+    --accent: #f0a640;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 640px; background: var(--bg); }
+  body {
+    font-family: Geist, system-ui, sans-serif;
+    color: var(--text);
+    display: grid;
+    grid-template-columns: 500px 1fr;
+    gap: 56px;
+    padding: 72px 72px 64px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .left { display: flex; flex-direction: column; justify-content: center; }
+  h1 { font-size: 60px; font-weight: 640; letter-spacing: -0.035em; line-height: 1.02; }
+  h1 span { color: var(--accent); }
+  .sub { margin-top: 24px; font-size: 25px; line-height: 1.4; color: #c4c9d0; max-width: 30ch; }
+  .cmd {
+    margin-top: 44px;
+    font-family: "Geist Mono", monospace; font-size: 22px;
+    border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px 20px; background: var(--panel); width: fit-content;
+  }
+  .cmd b { color: var(--muted); font-weight: 400; margin-right: 12px; }
+  .foot { margin-top: 18px; font-size: 17px; color: var(--muted); }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    padding: 28px 30px; align-self: center;
+    font-family: "Geist Mono", monospace; font-variant-numeric: tabular-nums;
+  }
+  .head { display: flex; flex-direction: column; gap: 6px; }
+  .head .sym { font-family: Geist, sans-serif; font-size: 26px; font-weight: 620; letter-spacing: -0.01em; }
+  .head .meta { font-size: 15px; color: var(--muted); }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 20px; gap: 8px; }
+  .stat .k { font-size: 14px; color: var(--muted); }
+  .stat .v { font-size: 26px; margin-top: 4px; }
+  .stat .v.hi { color: var(--accent); }
+  table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 22px; font-size: 19px; }
+  th { font-size: 14px; font-weight: 400; color: var(--muted); text-align: right; padding: 0 0 10px; }
+  th:nth-child(3), td:nth-child(3) { width: 26%; }
+  th.c, td.c { text-align: center; }
+  td { text-align: right; padding: 7px 0; border-top: 1px solid var(--line); }
+  td.c { color: var(--muted); }
+  tr.atm td { color: var(--text); }
+  tr.atm td.c { color: var(--accent); font-weight: 600; }
+  .note { margin-top: 14px; font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <section class="left">
+    <h1>Indian Option <span>MCP</span></h1>
+    <p class="sub">Live NSE option chains, Greeks and volatility checks inside Claude, Cursor or any MCP client.</p>
+    <div class="cmd"><b>$</b>npx -y indian-option-mcp</div>
+    <p class="foot">Free and open source. No broker account needed.</p>
+  </section>
+
+  <section class="panel">
+    <div class="head">
+      <span class="sym">NIFTY 25,606.95</span>
+      <span class="meta">8 Dec expiry. Live NSE data, 2 Dec 2026, 10:29 IST.</span>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">ATM IV</div><div class="v">16.1%</div></div>
+      <div class="stat"><div class="k">HV 20-day</div><div class="v">18.6%</div></div>
+      <div class="stat"><div class="k">IV / HV20</div><div class="v hi">0.87</div></div>
+      <div class="stat"><div class="k">India VIX</div><div class="v">15.77</div></div>
+    </div>
+    <table>
+      <thead><tr><th>Call OI</th><th>Call LTP</th><th class="c">Strike</th><th>Put LTP</th><th>Put OI</th></tr></thead>
+      <tbody>
+        <tr><td>31.1K</td><td>289.00</td><td class="c">25500</td><td>147.80</td><td>95.2K</td></tr>
+        <tr><td>9.1K</td><td>259.25</td><td class="c">25550</td><td>168.95</td><td>37.2K</td></tr>
+        <tr class="atm"><td>72.8K</td><td>232.15</td><td class="c">25600</td><td>191.90</td><td>98.3K</td></tr>
+        <tr><td>59.1K</td><td>206.95</td><td class="c">25650</td><td>216.45</td><td>52.0K</td></tr>
+        <tr><td>1.39L</td><td>183.90</td><td class="c">25700</td><td>242.65</td><td>91.5K</td></tr>
+      </tbody>
+    </table>
+    <p class="note">OI in contracts. HV from daily closes up to 1 Dec.</p>
+  </section>
+</body>
+</html>
