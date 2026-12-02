@@ -10,16 +10,16 @@ import { calculateIV } from '../../engine/implied-volatility.js';
 import type { OptionChainData, OptionChainRow, OptionData } from './base.provider.js';
 import type { FoBhavcopy, FoBhavRow } from './nse-archives.js';
 
-const RISK_FREE_RATE = 0.07;
+export const RISK_FREE_RATE = 0.07;
 const MS_PER_YEAR = 365 * 86_400_000;
 
 /** Years from the bhavcopy session close (15:30 IST) to expiry close. */
-function yearsToExpiry(sessionDate: string, expiry: string): number {
+export function yearsToExpiry(sessionDate: string, expiry: string): number {
   const ms = Date.parse(`${expiry}T10:00:00Z`) - Date.parse(`${sessionDate}T10:00:00Z`);
   return Math.max(ms, 6 * 3_600_000) / MS_PER_YEAR; // floor at 6h for expiry-day contracts
 }
 
-const legPrice = (r: FoBhavRow) => (r.close > 0 ? r.close : r.settle);
+export const legPrice = (r: FoBhavRow) => (r.close > 0 ? r.close : r.settle);
 
 /**
  * Underlying level implied by put-call parity, S* = K + C − P·… (median over

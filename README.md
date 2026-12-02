@@ -11,7 +11,7 @@
   <a href="https://www.npmjs.com/package/indian-option-mcp"><img src="https://img.shields.io/npm/dm/indian-option-mcp?style=flat-square&color=blue" alt="Downloads" /></a>
   <a href="https://github.com/devag7/Indian-Option-MCP/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/devag7/Indian-Option-MCP/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
   <a href="https://github.com/devag7/Indian-Option-MCP/stargazers"><img src="https://img.shields.io/github/stars/devag7/Indian-Option-MCP?style=flat-square&color=FFD700" alt="Stars" /></a>
-  <img src="https://img.shields.io/badge/tools-29-ffd93d?style=flat-square" alt="29 tools" />
+  <img src="https://img.shields.io/badge/tools-33-ffd93d?style=flat-square" alt="33 tools" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT" />
   <a href="https://glama.ai/mcp/servers/devag7/Indian-Option-MCP"><img src="https://glama.ai/mcp/servers/devag7/Indian-Option-MCP/badge" alt="Glama MCP" height="20" /></a>
 </p>
@@ -61,6 +61,10 @@ Then just ask: *"Show me the NIFTY option chain"*.
 | *"Greeks for NIFTY 26000 CE, 5 days to expiry"* | Delta, gamma, theta, vega, rho via Black-Scholes, with IV solved from the market price |
 | *"I'm mildly bullish on RELIANCE, low risk"* | Suggests fitting strategies from the 34 built in and sizes one to your capital |
 | *"Size a short straddle for ₹10L at 2% risk"* | Position size, margin estimate and probability of profit |
+| *"What's NIFTY's IV rank?"* | ATM IV against its own 1-year range (rank and percentile), plus India VIX rank |
+| *"How are FIIs positioned in index futures?"* | FII, DII, Pro and Client long/short/net in index futures and options, with the day's change |
+| *"I'm short NIFTY 26000 CE and 25500 PE, how am I doing?"* | Live P&L per leg, net Greeks, P&L if NIFTY moves ±1–5%, breakevens |
+| *"NIFTY futures basis and rollover?"* | Premium to spot, annualised carry, OI build-up and rollover by expiry |
 | *"When is the next expiry?"* | Holiday-adjusted NSE/BSE expiry (NIFTY Tuesday, SENSEX Thursday) |
 
 Built for traders who'd otherwise juggle an options platform, a spreadsheet and a Black-Scholes calculator. It complements broker tools such as Sensibull or Opstra rather than replacing your broker.
@@ -121,6 +125,7 @@ Most NSE scrapers break after market hours, after NSE API changes, or on network
 |:-----|:------------|
 | `iv_smile` | IV Smile curve + IV Skew across strikes |
 | `expected_move` | Expected price range by expiry (1σ, 1.645σ, 1.96σ) |
+| `iv_rank` | **IV rank and IV percentile**: today's ATM IV against its own history (default 1 year) from NSE bhavcopies; India VIX rank for NIFTY |
 
 ### 🌍 Market Data
 | Tool | Description |
@@ -135,12 +140,15 @@ Most NSE scrapers break after market hours, after NSE API changes, or on network
 |:-----|:------------|
 | `get_price_history` | Daily OHLCV for any NSE index (NIFTY, BANKNIFTY, INDIAVIX …) or NSE stock, up to 250 sessions |
 | `historical_volatility` | HV 10/20/60-day, Parkinson HV, HV percentile, India VIX and **IV vs HV verdict** (are options cheap or expensive?) |
+| `futures_analysis` | Futures by expiry: basis to spot, annualised carry, OI and change in contracts, **OI build-up** (long/short build-up, short covering, long unwinding) and **rollover %** |
+| `fii_dii_positioning` | **FII / DII / Pro / Client positioning** in F&O from NSE's participant-wise OI: index futures long/short/net, index call and put net, stock futures, with the day's change |
 
 `lot_size` also reads the current lot from the latest NSE F&O contract file, so it stays correct after NSE revisions.
 
 ### 🛡️ Risk Management
 | Tool | Description |
 |:-----|:------------|
+| `analyze_position` | Your open position (options and futures, any expiries): live P&L per leg, net delta/gamma/theta/vega in ₹, P&L if spot moves ±1–5% now and at expiry, breakevens, max profit/loss. Read-only |
 | `estimate_margin` | SPAN + Exposure margin estimate for option strategies |
 | `probability_of_profit` | POP calculation using log-normal distribution |
 | `position_sizing` | Optimal lot count based on capital & risk tolerance |

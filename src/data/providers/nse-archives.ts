@@ -8,6 +8,7 @@
 //     indices  /content/indices/ind_close_all_DDMMYYYY.csv          (all NSE indices + India VIX)
 //     equity   /content/cm/BhavCopy_NSE_CM_0_0_0_YYYYMMDD_F_0000.csv.zip   (UDiFF)
 //     F&O      /content/fo/BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv.zip   (UDiFF, incl. lot sizes)
+//     clients  /content/nsccl/fao_participant_oi_DDMMYYYY.csv            (participant-wise OI)
 // ────────────────────────────────────────────────────────────────────────────
 
 import { inflateRawSync } from 'node:zlib';
@@ -79,6 +80,8 @@ export interface FoBhavRow {
   high: number;
   low: number;
   close: number;
+  /** Previous session's close of this contract (0 when new). */
+  prevClose: number;
   settle: number;
   underlying: number;
   openInterest: number;
@@ -138,6 +141,77 @@ const isToday = (day: string) => day === toDateKey(todayIST());
 const ddmmyyyy = (key: string) => `${key.slice(8, 10)}${key.slice(5, 7)}${key.slice(0, 4)}`;
 const yyyymmdd = (key: string) => key.replace(/-/g, '');
 
+const foUrl = (day: string) => `${ARCHIVE_BASE}/fo/BhavCopy_NSE_FO_0_0_0_${yyyymmdd(day)}_F_0000.csv.zip`;
+
+/** Parse a zipped UDiFF F&O bhavcopy. */
+export function parseFoBhavcopy(zip: Buffer, day: string): FoBhavcopy {
+  const rows: FoBhavRow[] = parseCsv(unzipFirstEntry(zip).toString('utf8')).map((r) => ({
+    symbol: (r['TckrSymb'] ?? '').toUpperCase(),
+    instrument: r['FinInstrmTp'] ?? '',
+    expiry: r['XpryDt'] ?? '',
+    strike: num(r['StrkPric']),
+    optionType: (r['OptnTp'] === 'CE' || r['OptnTp'] === 'PE' ? r['OptnTp'] : '') as FoBhavRow['optionType'],
+    open: num(r['OpnPric']),
+    high: num(r['HghPric']),
+    low: num(r['LwPric']),
+    close: num(r['ClsPric']),
+    prevClose: num(r['PrvsClsgPric']),
+    settle: num(r['SttlmPric']),
+    underlying: num(r['UndrlygPric']),
+    openInterest: num(r['OpnIntrst']),
+    changeInOI: num(r['ChngInOpnIntrst']),
+    volume: num(r['TtlTradgVol']),
+    lotSize: num(r['NewBrdLotQty']),
+  }));
+  return { date: day, rows };
+}
+
+/** One participant category (Client, DII, FII, Pro) — all values in contracts. */
+export interface ParticipantRow {
+  category: string;
+  futIndexLong: number;
+  futIndexShort: number;
+  futStockLong: number;
+  futStockShort: number;
+  idxCallLong: number;
+  idxPutLong: number;
+  idxCallShort: number;
+  idxPutShort: number;
+  stkCallLong: number;
+  stkPutLong: number;
+  stkCallShort: number;
+  stkPutShort: number;
+  totalLong: number;
+  totalShort: number;
+}
+
+export interface ParticipantOI {
+  date: string;
+  rows: ParticipantRow[];
+}
+
+/** Parse NSE's fao_participant_oi CSV (a title line precedes the header). */
+export function parseParticipantOI(text: string, day: string): ParticipantOI {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
+  const headerAt = lines.findIndex((l) => /^\s*Client Type\s*,/i.test(l));
+  if (headerAt < 0) return { date: day, rows: [] };
+  const rows: ParticipantRow[] = [];
+  for (const line of lines.slice(headerAt + 1)) {
+    const c = line.split(',').map((x) => x.trim());
+    const category = c[0] ?? '';
+    if (!category || category.toUpperCase() === 'TOTAL') continue;
+    const n = (i: number) => num(c[i]);
+    rows.push({
+      category,
+      futIndexLong: n(1), futIndexShort: n(2), futStockLong: n(3), futStockShort: n(4),
+      idxCallLong: n(5), idxPutLong: n(6), idxCallShort: n(7), idxPutShort: n(8),
+      stkCallLong: n(9), stkPutLong: n(10), stkCallShort: n(11), stkPutShort: n(12),
+      totalLong: n(13), totalShort: n(14),
+    });
+  }
+  return { date: day, rows };
+}
+
 // ── Archive client ───────────────────────────────────────────────────────
 
 type Fetcher = (url: string) => Promise<Response>;
@@ -185,7 +259,7 @@ export class NseArchives {
    * tried once; a past trading day is retried with back-off before it is
    * treated as missing.
    */
-  private async download(url: string, isToday: boolean): Promise<Buffer | null> {
+  private async download(url: string, isToday: boolean, persist = true): Promise<Buffer | null> {
     const cached = this.readDisk(url);
     if (cached) return cached;
     const attempts = isToday ? 1 : PAST_DAY_ATTEMPTS;
@@ -205,7 +279,7 @@ export class NseArchives {
     // NSE serves an HTML error page with 200 for some missing files.
     if (buf.subarray(0, 64).toString('utf8').trimStart().startsWith('<')) return null;
     // Today's files can be re-issued intraday (provisional); only persist past days.
-    if (!isToday) this.writeDisk(url, buf);
+    if (!isToday && persist) this.writeDisk(url, buf);
     return buf;
   }
 
@@ -273,27 +347,39 @@ export class NseArchives {
   /** Full F&O bhavcopy for `day` (options + futures, every underlying). */
   getFoBhavcopy(day: string): Promise<FoBhavcopy | null> {
     return this.cached(`fo:${day}`, async () => {
-      const buf = await this.download(`${ARCHIVE_BASE}/fo/BhavCopy_NSE_FO_0_0_0_${yyyymmdd(day)}_F_0000.csv.zip`, isToday(day));
-      if (!buf) return null;
-      const rows: FoBhavRow[] = parseCsv(unzipFirstEntry(buf).toString('utf8')).map((r) => ({
-        symbol: (r['TckrSymb'] ?? '').toUpperCase(),
-        instrument: r['FinInstrmTp'] ?? '',
-        expiry: r['XpryDt'] ?? '',
-        strike: num(r['StrkPric']),
-        optionType: (r['OptnTp'] === 'CE' || r['OptnTp'] === 'PE' ? r['OptnTp'] : '') as FoBhavRow['optionType'],
-        open: num(r['OpnPric']),
-        high: num(r['HghPric']),
-        low: num(r['LwPric']),
-        close: num(r['ClsPric']),
-        settle: num(r['SttlmPric']),
-        underlying: num(r['UndrlygPric']),
-        openInterest: num(r['OpnIntrst']),
-        changeInOI: num(r['ChngInOpnIntrst']),
-        volume: num(r['TtlTradgVol']),
-        lotSize: num(r['NewBrdLotQty']),
-      }));
-      return { date: day, rows };
+      const buf = await this.download(foUrl(day), isToday(day));
+      return buf ? parseFoBhavcopy(buf, day) : null;
     }, isToday(day));
+  }
+
+  /**
+   * Like `getFoBhavcopy` but keeps nothing: no in-memory copy and no zip on
+   * disk (a zip already on disk is still read). For bulk scans over many
+   * sessions whose results are stored in a smaller form by the caller.
+   */
+  async fetchFoBhavcopyTransient(day: string): Promise<FoBhavcopy | null> {
+    const buf = await this.download(foUrl(day), isToday(day), false);
+    return buf ? parseFoBhavcopy(buf, day) : null;
+  }
+
+  /** Participant-wise open interest (contracts) for `day`, or null if not published. */
+  getParticipantOI(day: string): Promise<ParticipantOI | null> {
+    return this.cached(`poi:${day}`, async () => {
+      const buf = await this.download(`${ARCHIVE_BASE}/nsccl/fao_participant_oi_${ddmmyyyy(day)}.csv`, isToday(day));
+      return buf ? parseParticipantOI(buf.toString('utf8'), day) : null;
+    }, isToday(day));
+  }
+
+  /** The latest `count` published participant-OI files, newest first. */
+  async latestParticipantOI(count = 2, from: Date = new Date()): Promise<ParticipantOI[]> {
+    const out: ParticipantOI[] = [];
+    for (const day of NseArchives.recentTradingDays(MAX_LOOKBACK_DAYS + count, from)) {
+      const file = await this.getParticipantOI(day);
+      if (file?.rows.length) out.push(file);
+      if (out.length >= count) break;
+    }
+    if (!out.length) throw new Error('no participant-wise OI file found in NSE archives for the last few trading days');
+    return out;
   }
 
   // ── Higher-level queries ───────────────────────────────────────────────
