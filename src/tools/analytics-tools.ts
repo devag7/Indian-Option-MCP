@@ -52,7 +52,7 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
   // ── IV rank / percentile ─────────────────────────────────────────────
   server.tool(
     'iv_rank',
-    'IV rank and IV percentile for an Indian F&O underlying: where today\'s at-the-money implied volatility sits against its own history (default one year). Rank = position between the period low and high (0-100); percentile = share of sessions with lower IV. History comes from official NSE F&O bhavcopies, measured the same way every day (nearest expiry at least 7 days out, ATM call/put average). For NIFTY it also ranks India VIX. The first call for a long lookback downloads many files and may return partial coverage; calling again continues.',
+    'IV rank and IV percentile for an Indian F&O underlying: where today\'s at-the-money implied volatility sits against its own history (default one year). Rank = position between the period low and high (0-100); percentile = share of sessions with lower IV. History comes from official NSE F&O bhavcopies, measured the same way every day (nearest expiry at least 7 days out, ATM call/put average). For NIFTY it also ranks India VIX. The first call for a long lookback downloads many files and may return partial coverage; calling again continues. Use it to judge whether options are cheap or expensive against their own past; to compare IV with realised volatility, use historical_volatility.',
     {
       symbol: z.string().trim().min(1).max(30).describe('Underlying, e.g. NIFTY, BANKNIFTY, RELIANCE'),
       lookback_days: z.number().int().min(20).max(400).optional().describe('Trading sessions of history (default 252 ≈ 1 year)'),
@@ -129,7 +129,7 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
   // ── FII / DII / Pro / Client derivatives positioning ────────────────
   server.tool(
     'fii_dii_positioning',
-    'FII, DII, Pro (proprietary) and Client positioning in NSE equity derivatives from the official participant-wise open interest file: index futures long/short/net, index call and put net positions, stock futures net, with change since the previous session. Contracts held in F&O, not cash-market buying/selling. Published after market close.',
+    'FII, DII, Pro (proprietary) and Client positioning in NSE equity derivatives from the official participant-wise open interest file: index futures long/short/net, index call and put net positions, stock futures net, with change since the previous session. Contracts held in F&O, not cash-market buying/selling. Published after market close. Takes no arguments. Use it for market-wide institutional positioning; for futures data on one underlying, use futures_analysis.',
     {},
     async () => {
       const [today, prev] = await nseArchives.latestParticipantOI(2);
@@ -171,7 +171,7 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
   // ── Futures: basis, carry, rollover, build-up ───────────────────────
   server.tool(
     'futures_analysis',
-    'Futures analysis for an Indian F&O underlying from the latest NSE F&O bhavcopy (end of day): price and change per expiry, basis (premium/discount to spot), annualised cost of carry, open interest and its change in contracts, OI build-up (long build-up, short build-up, short covering, long unwinding) and rollover (share of OI beyond the near month).',
+    'Futures analysis for an Indian F&O underlying from the latest NSE F&O bhavcopy (end of day): price and change per expiry, basis (premium/discount to spot), annualised cost of carry, open interest and its change in contracts, OI build-up (long build-up, short build-up, short covering, long unwinding) and rollover (share of OI beyond the near month). Use it for futures positioning in one underlying; for option open interest, use highest_oi_strikes or oi_change_analysis.',
     {
       symbol: z.string().trim().min(1).max(30).describe('Underlying, e.g. NIFTY, BANKNIFTY, RELIANCE'),
     },
@@ -198,17 +198,17 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
 
   // ── Open position analysis ──────────────────────────────────────────
   const legSchema = z.object({
-    type: z.enum(['CE', 'PE', 'FUT']),
+    type: z.enum(['CE', 'PE', 'FUT']).describe('CE = call, PE = put, FUT = futures'),
     strike: z.number().optional().describe('Strike price (options only)'),
     expiry: z.string().optional().describe('Expiry (YYYY-MM-DD or DD-Mon-YYYY). Default: nearest'),
-    action: z.enum(['BUY', 'SELL']),
+    action: z.enum(['BUY', 'SELL']).describe('BUY if you are long this leg, SELL if short'),
     lots: z.number().positive().describe('Number of lots'),
     entry_price: z.number().nonnegative().describe('Your average entry price per unit'),
   });
 
   server.tool(
     'analyze_position',
-    'Analyse an open position you hold (options and/or futures, any expiries): live mark-to-market P&L per leg, net delta, gamma, theta (₹/day) and vega (₹ per IV point), P&L if spot moves ±1–5% now and at expiry, breakevens and max profit/loss at the nearest expiry. Read-only: nothing is stored and no orders are placed.',
+    'Analyse an open position you hold (options and/or futures, any expiries): live mark-to-market P&L per leg, net delta, gamma, theta (₹/day) and vega (₹ per IV point), P&L if spot moves ±1–5% now and at expiry, breakevens and max profit/loss at the nearest expiry. Read-only: nothing is stored and no orders are placed. Use it for a position you already hold, with your entry prices; to price a new trade at live prices, use custom_strategy.',
     {
       symbol: z.string().trim().min(1).max(30).describe('Underlying, e.g. NIFTY, BANKNIFTY, RELIANCE'),
       legs: z.array(legSchema).min(1).max(12).describe('Position legs with your entry prices'),
