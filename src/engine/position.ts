@@ -26,6 +26,14 @@ export interface PositionLeg {
   iv: number;
   /** True when `iv` is not the leg's own (e.g. it could not be solved and the ATM IV was used). */
   ivAssumed?: boolean;
+  /**
+   * Level this leg's expiry is priced off (its put-call-parity level, i.e. the
+   * forward discounted to today) divided by spot, now. Turned into a carry rate
+   * c = ln(ratio) / t, the leg is valued at spot × e^(c·t) with t years left:
+   * market prices match today and the premium is gone at expiry, where options
+   * settle on spot. Omit (or 1) to price off spot.
+   */
+  underlyingRatio?: number;
 }
 
 export interface LegReport {
@@ -90,16 +98,22 @@ export function analyzePosition(
   const nearestExpiry = [...legs].map((l) => l.expiry).sort()[0]!;
   const sameExpiry = legs.every((l) => l.expiry === nearestExpiry);
   const tNear = yearsUntil(nearestExpiry, nowMs);
+  const carryOf = (l: PositionLeg) => {
+    const ratio = l.underlyingRatio;
+    return ratio && ratio > 0 && ratio !== 1 ? Math.log(ratio) / yearsUntil(l.expiry, nowMs) : 0;
+  };
+  const lift = (l: PositionLeg, t: number) => (t > 0 ? Math.exp(carryOf(l) * t) : 1);
 
   const reports: LegReport[] = legs.map((l) => {
     const t = yearsUntil(l.expiry, nowMs);
     const s = sign(l) * l.units;
     const pnl = (l.currentPrice - l.entryPrice) * s;
     if (l.type === 'FUT') {
-      return { leg: l, pnl, delta: s * Math.exp(r * t), gamma: 0, theta: 0, vega: 0 };
+      return { leg: l, pnl, delta: s * lift(l, t) * Math.exp(r * t), gamma: 0, theta: 0, vega: 0 };
     }
-    const g = calculateGreeks(spot, l.strike, t, r, l.iv, 0, l.type);
-    return { leg: l, pnl, delta: g.delta * s, gamma: g.gamma * s, theta: g.theta * s, vega: g.vega * s };
+    const k = lift(l, t);
+    const g = calculateGreeks(spot * k, l.strike, t, r, l.iv, 0, l.type);
+    return { leg: l, pnl, delta: g.delta * s * k, gamma: g.gamma * s * k * k, theta: g.theta * s, vega: g.vega * s };
   });
 
   // Scenario P&L is model value minus entry, so "now" at 0 % may differ a little
@@ -107,7 +121,7 @@ export function analyzePosition(
   const pnlAt = (S: number, atNearExpiry: boolean) =>
     legs.reduce((sum, l) => {
       const t = atNearExpiry ? yearsUntil(l.expiry, nowMs) - tNear : yearsUntil(l.expiry, nowMs);
-      return sum + (legValue(l, S, t, r) - l.entryPrice) * sign(l) * l.units;
+      return sum + (legValue(l, S * lift(l, t), t, r) - l.entryPrice) * sign(l) * l.units;
     }, 0);
 
   const scenarios = moves.map((m) => {

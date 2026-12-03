@@ -22,7 +22,7 @@ const verbose = args.includes('--verbose');
 const today = new Date();
 const plusDays = (n) => new Date(today.getTime() + n * 86_400_000).toISOString().slice(0, 10);
 
-/** [tool, args, opts] — opts.expectError: the call must return isError; opts.mayFail: live-data dependent. */
+/** [tool, args, opts] — opts.expectError: the call must return isError; opts.mayFail: live-data dependent; opts.allowError: an error is fine only if its text matches this. */
 const CASES = [
   ['get_option_chain', { symbol: 'NIFTY', strike_range: 5 }],
   ['get_option_chain', { symbol: 'BANKNIFTY', strike_range: 3 }],
@@ -128,7 +128,7 @@ async function runCase(name, input, opts = {}) {
   const text = res.error ? res.error.message : textOf(res);
   let problem = null;
   if (opts.expectError && !isErr) problem = 'expected an error result, got success';
-  if (!opts.expectError && isErr && !opts.mayFail) problem = `error: ${text.slice(0, 200)}`;
+  if (!opts.expectError && isErr && !opts.mayFail && !(opts.allowError && opts.allowError.test(text))) problem = `error: ${text.slice(0, 200)}`;
   if (!isErr && BAD_TEXT.test(text)) problem = `bad token in output: ${text.match(BAD_TEXT)[0]} … ${text.slice(Math.max(0, text.search(BAD_TEXT) - 80), text.search(BAD_TEXT) + 40).replace(/\n/g, ' ')}`;
   if (!isErr && !text.trim()) problem = 'empty output';
   if (!isErr && opts.match && !opts.match.test(text)) problem = `output does not match ${opts.match}`;
@@ -203,7 +203,9 @@ async function runCase(name, input, opts = {}) {
       }
     }
     for (const sym of ['BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY']) {
-      await runCase('build_strategy', { symbol: sym, strategy_name: 'iron_condor' });
+      // Far OTM strikes on the thinner indices can go a whole session untraded; the tool then
+      // refuses to price them, which is the intended answer.
+      await runCase('build_strategy', { symbol: sym, strategy_name: 'iron_condor' }, { allowError: /no traded price/ });
     }
   }
 

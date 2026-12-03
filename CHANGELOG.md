@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Rewrote every tool description to say what the tool returns, when to use it and which sibling tool to use instead, and what data it reads (live chain, end-of-day archives or pure calculation). Every parameter, including option-leg fields, now has a description. Corrected two claims: `get_option_chain` does not return bid/ask, and `suggest_strategy` does not take capital.
 
+## [1.4.0] - 2026-12-03
+
+### Changed
+- **Option-chain IV is now solved against the options-implied forward** (put-call parity over the strikes nearest the money) instead of spot. NSE's own IVs, measured against spot, put the call about 3 points above the put at the same strike on NIFTY weeklies; now they agree within a few tenths. `get_option_chain` shows the forward. Weekly expiries have no future of the same date, so this is the level the options imply, not a futures quote; for monthly expiries it was within 0.05% of the futures price (NIFTY, MIDCPNIFTY, RELIANCE, 3 Dec 2026).
+- Zerodha (Kite) chains get IVs for the first time (Kite does not send them). Not yet tested with a live Kite Connect key.
+- `analyze_position` values legs at the options-implied level, so the 0% scenario matches the market mark, and marks futures legs from it.
+
 ## [1.3.2] - 2026-12-03
 
 ### Added
