@@ -173,11 +173,11 @@ export function createServer(): McpServer {
 
   server.tool(
     'get_option_chain',
-    'Get the complete option chain for an Indian F&O symbol (NIFTY, BANKNIFTY, RELIANCE, etc.) with strike prices, LTP, Open Interest, IV, volume, bid/ask for both calls and puts.',
+    'Fetch the NSE option chain for one F&O underlying and expiry: for each strike near the money, calls and puts with LTP, open interest, change in OI, volume and IV, with the ATM strike marked and the listed expiries at the end. Use it when you need the strike-by-strike table itself; for one derived figure use the focused tools (calculate_max_pain, get_pcr, highest_oi_strikes, iv_smile). OI and volume are in contracts. Outside market hours NSE serves its closing snapshot, and the output says so.',
     {
       symbol: z.string().trim().min(1).max(30).describe('Underlying symbol, e.g. NIFTY, BANKNIFTY, RELIANCE'),
-      expiry: z.string().trim().min(1).optional().describe('Expiry date (DD-Mon-YYYY or YYYY-MM-DD). Defaults to nearest expiry.'),
-      strike_range: z.number().int().min(0).max(200).optional().describe('Number of strikes around ATM to include (default: 10)'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
+      strike_range: z.number().int().min(0).max(200).optional().describe('Strikes to include on each side of the ATM (default 10; 0 returns the whole chain)'),
     },
     async ({ symbol, expiry, strike_range }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -238,7 +238,7 @@ export function createServer(): McpServer {
 
   server.tool(
     'get_expiry_dates',
-    'Get all available F&O expiry dates for an Indian stock or index. Use to find weekly/monthly expiries before building strategies. Returns a numbered list of expiry dates sorted chronologically.',
+    'List every expiry NSE currently lists for one F&O underlying, nearest first, read from the live option chain. Use it to pick a valid expiry argument for the chain-based tools. If you only need the next expiry date without a network call, use next_expiry, which computes it from exchange rules.',
     {
       symbol: z.string().trim().min(1).max(30).describe('NSE underlying symbol, e.g. NIFTY, BANKNIFTY, RELIANCE, TATASTEEL'),
     },
@@ -255,7 +255,7 @@ export function createServer(): McpServer {
 
   server.tool(
     'get_spot_price',
-    'Get the current spot/underlying price of an Indian stock or index from NSE. Use this to check the latest price before calculating Greeks or building strategies. Returns spot price with timestamp.',
+    'Get the latest NSE price of one F&O underlying (index or stock), taken from its option-chain feed. Use it when the price is all you need; get_option_chain and market_overview already include spot. Works only for symbols with listed options; for cash-only stocks or past prices use get_price_history.',
     {
       symbol: z.string().trim().min(1).max(30).describe('NSE underlying symbol, e.g. NIFTY, BANKNIFTY, RELIANCE, INFY'),
     },
@@ -273,13 +273,13 @@ export function createServer(): McpServer {
 
   server.tool(
     'calculate_greeks',
-    'Calculate all Option Greeks (Delta, Gamma, Theta, Vega, Rho) for a given option using Black-Scholes model.',
+    'Compute the Black-Scholes price and all five Greeks of one European option from inputs you supply: delta, gamma, theta (₹ per day), vega (₹ per 1% IV) and rho (₹ per 1% rate), each with a plain-language reading. Pure calculation: no market data is fetched and dividends are ignored. Use it to explain one option\'s sensitivities; for a compact re-price under several hypothetical scenarios use what_if_greeks, and for a position you hold use analyze_position.',
     {
-      spot: z.number().positive().describe('Current underlying price'),
-      strike: z.number().positive().describe('Option strike price'),
-      expiry_days: z.number().min(0).max(3650).describe('Days to expiry'),
+      spot: z.number().positive().describe('Underlying price in ₹'),
+      strike: z.number().positive().describe('Strike price in ₹'),
+      expiry_days: z.number().min(0).max(3650).describe('Calendar days until expiry (fractions allowed)'),
       iv: z.number().positive().max(500).describe('Implied Volatility as percentage, e.g. 15 for 15%'),
-      type: z.enum(['CE', 'PE']).describe('Option type: CE (Call) or PE (Put)'),
+      type: z.enum(['CE', 'PE']).describe('CE = call, PE = put'),
       rate: z.number().min(-5).max(50).optional().describe(`Risk-free rate in % (default: ${DEFAULT_RATE_PCT})`),
     },
     async ({ spot, strike, expiry_days, iv, type, rate }) => {
@@ -307,13 +307,13 @@ export function createServer(): McpServer {
 
   server.tool(
     'calculate_iv',
-    'Calculate Implied Volatility from the market price of an option using Newton-Raphson method.',
+    'Solve for the annualised implied volatility that makes the Black-Scholes price equal a premium you supply (Newton-Raphson). Pure calculation, no market data. Use it when you have a quoted premium but no IV, for example to feed calculate_greeks. Returns an error when the premium is below intrinsic value or above the no-arbitrage bound, or expiry is too close to solve.',
     {
-      market_price: z.number().positive().describe('Current market premium of the option'),
-      spot: z.number().positive().describe('Underlying spot price'),
-      strike: z.number().positive().describe('Strike price'),
-      expiry_days: z.number().min(0).max(3650).describe('Days to expiry'),
-      type: z.enum(['CE', 'PE']).describe('Option type'),
+      market_price: z.number().positive().describe('Quoted option premium per share in ₹'),
+      spot: z.number().positive().describe('Underlying price in ₹'),
+      strike: z.number().positive().describe('Strike price in ₹'),
+      expiry_days: z.number().min(0).max(3650).describe('Calendar days until expiry (fractions allowed)'),
+      type: z.enum(['CE', 'PE']).describe('CE = call, PE = put'),
       rate: z.number().min(-5).max(50).optional().describe(`Risk-free rate % (default: ${DEFAULT_RATE_PCT})`),
     },
     async ({ market_price, spot, strike, expiry_days, type, rate }) => {
@@ -333,13 +333,13 @@ export function createServer(): McpServer {
 
   server.tool(
     'calculate_option_price',
-    'Calculate theoretical option price using Black-Scholes model.',
+    'Compute the theoretical Black-Scholes premium of one European option from spot, strike, days to expiry, IV and rate. Pure calculation, no market data. Use it to check whether a quoted premium is rich or cheap against an IV you assume; if you also need the Greeks, calculate_greeks returns the price with them.',
     {
-      spot: z.number().positive().describe('Underlying price'),
-      strike: z.number().positive().describe('Strike price'),
-      expiry_days: z.number().min(0).max(3650).describe('Days to expiry'),
-      iv: z.number().positive().max(500).describe('IV as percentage'),
-      type: z.enum(['CE', 'PE']).describe('Option type'),
+      spot: z.number().positive().describe('Underlying price in ₹'),
+      strike: z.number().positive().describe('Strike price in ₹'),
+      expiry_days: z.number().min(0).max(3650).describe('Calendar days until expiry (fractions allowed)'),
+      iv: z.number().positive().max(500).describe('Annualised implied volatility in percent, e.g. 15 for 15%'),
+      type: z.enum(['CE', 'PE']).describe('CE = call, PE = put'),
       rate: z.number().min(-5).max(50).optional().describe(`Risk-free rate % (default: ${DEFAULT_RATE_PCT})`),
     },
     async ({ spot, strike, expiry_days, iv, type, rate }) => {
@@ -353,13 +353,13 @@ export function createServer(): McpServer {
 
   server.tool(
     'what_if_greeks',
-    'What-if scenario: Show how Greeks change under hypothetical spot price, IV, or time conditions.',
+    'Re-price one option under a hypothetical scenario you choose (spot, IV and days to expiry) and return price, delta, gamma, theta and vega on a single line, at the default risk-free rate. Pure calculation. Call it once per scenario to compare them side by side; for the full annotated Greeks with rho and a custom rate, use calculate_greeks.',
     {
       spot: z.number().positive().describe('Hypothetical spot price'),
-      strike: z.number().positive().describe('Strike price'),
+      strike: z.number().positive().describe('Strike price in ₹'),
       iv: z.number().positive().max(500).describe('Hypothetical IV %'),
       days_to_expiry: z.number().min(0).max(3650).describe('Hypothetical days to expiry'),
-      type: z.enum(['CE', 'PE']).describe('Option type'),
+      type: z.enum(['CE', 'PE']).describe('CE = call, PE = put'),
     },
     async ({ spot, strike, iv, days_to_expiry, type }) => {
       const T = Math.max(days_to_expiry / 365, 1 / (365 * 24));
@@ -380,12 +380,12 @@ export function createServer(): McpServer {
 
   server.tool(
     'build_strategy',
-    'Build a pre-defined options strategy (Iron Condor, Bull Call Spread, Straddle, etc.) with real market prices for an Indian F&O symbol.',
+    'Build a named strategy from the built-in library (iron condor, bull call spread, straddle, calendar spread and others) on an NSE underlying: it picks strikes around the ATM, prices every leg at the live LTP, and returns the legs, net debit or credit per lot, max profit, max loss and breakevens. Use it when the user names a standard strategy; list_strategies gives the valid strategy_name values, and custom_strategy takes strikes you choose. It fails with the missing strikes rather than guessing when a leg has no traded price.',
     {
-      symbol: z.string().trim().min(1).max(30).describe('Underlying symbol'),
-      expiry: z.string().trim().min(1).optional().describe('Expiry date'),
-      strategy_name: z.string().describe('Strategy name: iron_condor, bull_call_spread, short_straddle, long_straddle, bear_put_spread, etc. Use list_strategies to see all.'),
-      otm_offset: z.number().int().min(0).max(50).optional().describe('Number of strikes away from ATM for OTM legs (default: varies by strategy)'),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
+      strategy_name: z.string().describe('Library name such as iron_condor, bull_call_spread, short_straddle or calendar_call_spread; list_strategies gives every valid value'),
+      otm_offset: z.number().int().min(0).max(50).optional().describe('How many strikes from the ATM to place the out-of-the-money legs (default depends on the strategy)'),
     },
     async ({ symbol, expiry, strategy_name, otm_offset }) => {
       const template = STRATEGIES[strategy_name.trim().toLowerCase()];
@@ -532,16 +532,16 @@ export function createServer(): McpServer {
 
   server.tool(
     'custom_strategy',
-    'Build a custom multi-leg options strategy with specific strikes and actions.',
+    'Price a multi-leg options position at strikes you choose on an NSE underlying, all legs in one expiry, using each leg\'s live LTP; returns net debit or credit per lot, max profit, max loss and breakevens at expiry. Use it for structures that are not in list_strategies. Use calculate_payoff instead when you already have the premiums, and analyze_position for a position you hold at known entry prices.',
     {
-      symbol: z.string().trim().min(1).max(30).describe('Underlying symbol'),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
       legs: z.array(z.object({
-        type: z.enum(['CE', 'PE']),
-        strike: z.number().positive(),
-        action: z.enum(['BUY', 'SELL']),
-        qty: z.number().int().positive().max(1000).default(1),
-      })).min(1).max(20).describe('Array of strategy legs'),
-      expiry: z.string().trim().min(1).optional(),
+        type: z.enum(['CE', 'PE']).describe('CE = call, PE = put'),
+        strike: z.number().positive().describe('Strike price in ₹'),
+        action: z.enum(['BUY', 'SELL']).describe('BUY to go long the option, SELL to write it'),
+        qty: z.number().int().positive().max(1000).default(1).describe('Number of lots for this leg (default 1)'),
+      })).min(1).max(20).describe('Legs to price, 1 to 20; all use the same expiry'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
     },
     async ({ symbol, legs, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -590,10 +590,10 @@ export function createServer(): McpServer {
 
   server.tool(
     'suggest_strategy',
-    'Get AI-friendly strategy suggestions based on your market outlook, risk preference, and capital.',
+    'Recommend strategies from the built-in library that fit a market outlook (bullish, bearish, neutral or volatile) and an optional maximum risk level, each with its risk level, max profit and loss profile, and the strategy_name to pass to build_strategy. Rule-based and offline: it does not look at live prices, IV or capital. Use it when the user has a view but no strategy; to browse the whole library, use list_strategies.',
     {
-      outlook: z.enum(['BULLISH', 'BEARISH', 'NEUTRAL', 'VOLATILE']).describe('Your market view'),
-      risk_level: z.enum(['LOW', 'MODERATE', 'HIGH', 'VERY_HIGH']).optional().describe('Maximum acceptable risk level'),
+      outlook: z.enum(['BULLISH', 'BEARISH', 'NEUTRAL', 'VOLATILE']).describe('Expected direction: up, down, sideways, or a big move either way'),
+      risk_level: z.enum(['LOW', 'MODERATE', 'HIGH', 'VERY_HIGH']).optional().describe('Highest risk level to include; omit for all'),
     },
     async ({ outlook, risk_level }) => {
       const suggestions = suggestStrategies(outlook, risk_level);
@@ -617,9 +617,9 @@ export function createServer(): McpServer {
 
   server.tool(
     'list_strategies',
-    'List all available pre-built options strategies, optionally filtered by category.',
+    'List the strategies in the built-in library with their strategy_name, display name, risk level and number of legs, optionally filtered by category. Offline. Use it to find a valid strategy_name for build_strategy; for picks matched to a market outlook, use suggest_strategy.',
     {
-      category: z.enum(['BULLISH', 'BEARISH', 'NEUTRAL', 'VOLATILITY']).optional(),
+      category: z.enum(['BULLISH', 'BEARISH', 'NEUTRAL', 'VOLATILITY']).optional().describe('Only list strategies for this market view; omit for all'),
     },
     async ({ category }) => {
       const strategies = listStrategies(category);
@@ -640,17 +640,17 @@ export function createServer(): McpServer {
 
   server.tool(
     'calculate_payoff',
-    'Calculate the payoff/P&L at expiry for given option legs at various underlying prices.',
+    'Compute profit and loss at expiry, per lot, for option legs whose premiums you supply, across underlying prices from 15% below to 15% above spot_price, plus max profit, max loss and breakevens. Pure calculation, no market data, so it suits hypothetical trades and premiums you already know. To price the legs at live market prices, use custom_strategy.',
     {
       legs: z.array(z.object({
-        type: z.enum(['CE', 'PE']),
-        strike: z.number().positive(),
-        premium: z.number().min(0),
-        qty: z.number().int().positive().max(1000).default(1),
-        action: z.enum(['BUY', 'SELL']),
-      })).min(1).max(20),
-      spot_price: z.number().positive().describe('Current spot price for range calculation'),
-      lot_size: z.number().int().positive().describe('Lot size'),
+        type: z.enum(['CE', 'PE']).describe('CE = call, PE = put'),
+        strike: z.number().positive().describe('Strike price in ₹'),
+        premium: z.number().min(0).describe('Premium per share in ₹ (paid if BUY, received if SELL)'),
+        qty: z.number().int().positive().max(1000).default(1).describe('Number of lots for this leg (default 1)'),
+        action: z.enum(['BUY', 'SELL']).describe('BUY to go long the option, SELL to write it'),
+      })).min(1).max(20).describe('Option legs with the premiums you assume'),
+      spot_price: z.number().positive().describe('Current underlying price; the payoff table spans ±15% around it'),
+      lot_size: z.number().int().positive().describe('Shares per lot (see the lot_size tool)'),
     },
     async ({ legs, spot_price, lot_size }) => {
       // Add expiry field required by the payoff engine
@@ -684,10 +684,10 @@ export function createServer(): McpServer {
 
   server.tool(
     'calculate_max_pain',
-    'Calculate the Max Pain strike price — the price at which option buyers lose the most money.',
+    'Find the max pain strike for one NSE underlying and expiry: the expiry price at which the total value of open call and put positions is lowest, weighted by open interest. Returns its distance from spot and the five lowest-pain strikes, from the live option chain. Use it as an expiry-pinning reference; for support and resistance from where OI sits, use highest_oi_strikes.',
     {
-      symbol: z.string().trim().min(1).max(30).describe('Symbol, e.g. NIFTY'),
-      expiry: z.string().trim().min(1).optional(),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
     },
     async ({ symbol, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -723,10 +723,10 @@ export function createServer(): McpServer {
 
   server.tool(
     'get_pcr',
-    'Calculate Put-Call Ratio (PCR) based on Open Interest, Volume, and OI Change.',
+    'Compute put-call ratios for one NSE underlying and expiry from the live option chain: OI PCR, volume PCR and change-in-OI PCR, with a sentiment reading (OI PCR above 1.2 read as bullish, below 0.8 as bearish). Use it for a sentiment figure on any underlying; market_overview already gives the OI PCR for NIFTY and BANKNIFTY.',
     {
-      symbol: z.string().trim().min(1).max(30).describe('Symbol'),
-      expiry: z.string().trim().min(1).optional(),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
     },
     async ({ symbol, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -765,11 +765,11 @@ export function createServer(): McpServer {
 
   server.tool(
     'highest_oi_strikes',
-    'Find strikes with highest Open Interest — these act as support (Put OI) and resistance (Call OI) levels.',
+    'Read support and resistance from open interest for one NSE underlying and expiry: the strikes with the most call OI (resistance) and the most put OI (support), top_n of each, with a one-line summary. Use it for OI-based levels. For the plain top-10 list with premiums and an OI floor, use scan_high_oi; for where OI is being added today, use oi_change_analysis.',
     {
-      symbol: z.string().trim().min(1).max(30),
-      expiry: z.string().trim().min(1).optional(),
-      top_n: z.number().int().min(1).max(50).optional().describe('Number of top strikes to show (default: 5)'),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
+      top_n: z.number().int().min(1).max(50).optional().describe('How many call and put strikes to list (default 5)'),
     },
     async ({ symbol, expiry, top_n }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -808,10 +808,10 @@ export function createServer(): McpServer {
 
   server.tool(
     'oi_change_analysis',
-    'Analyze Change in Open Interest across strikes to identify emerging support/resistance and market sentiment.',
+    'Find where open interest changed most in the current session for one NSE underlying and expiry: the strike with the largest call OI addition (emerging resistance) and the largest put OI addition (emerging support), with a summary. Based on change in OI, so it is most meaningful during or just after a session. Use it for fresh positioning; for where total OI already sits, use highest_oi_strikes.',
     {
-      symbol: z.string().trim().min(1).max(30),
-      expiry: z.string().trim().min(1).optional(),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
     },
     async ({ symbol, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -847,10 +847,10 @@ export function createServer(): McpServer {
 
   server.tool(
     'iv_smile',
-    'Get the IV Smile — Implied Volatility across different strike prices for a single expiry.',
+    'Show implied volatility by strike for one NSE underlying and expiry: call IV, put IV and their average for strikes within 10% of spot, plus a skew figure with its interpretation, from IVs quoted in the live chain. Use it to see how IV varies across strikes within one expiry; to judge whether ATM IV is high against its own history use iv_rank, and against realised volatility use historical_volatility.',
     {
-      symbol: z.string().trim().min(1).max(30),
-      expiry: z.string().trim().min(1).optional(),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
     },
     async ({ symbol, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -888,10 +888,10 @@ export function createServer(): McpServer {
 
   server.tool(
     'expected_move',
-    'Calculate the Expected Move — the price range the market expects the underlying to stay within by expiry.',
+    'Estimate the range an NSE underlying is expected to stay within by an expiry, from the live ATM implied volatility: spot ± spot × IV × √(days/365) × confidence. Returns the upper and lower bounds and the move in ₹ and %. Use it to size strikes for range strategies; pass confidence 1 for about 68%, 1.645 for 90% or 1.96 for 95%.',
     {
-      symbol: z.string().trim().min(1).max(30),
-      expiry: z.string().trim().min(1).optional(),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
       confidence: z.number().positive().max(5).optional().describe('Sigma multiplier: 1=68%, 1.645=90%, 1.96=95% (default: 1)'),
     },
     async ({ symbol, expiry: expiryInput, confidence }) => {
@@ -932,7 +932,7 @@ export function createServer(): McpServer {
 
   server.tool(
     'market_overview',
-    'Get a comprehensive overview of Indian market indices — NIFTY, BANKNIFTY with current values and key options data.',
+    'Snapshot NIFTY and BANKNIFTY in one call: spot, ATM IV, OI put-call ratio and lot size for the nearest expiry, plus whether NSE is open. Takes no arguments; an index whose data cannot be fetched is shown as unavailable. Use it to open a session or answer how the market looks; for any other underlying or more detail use get_option_chain, get_pcr or iv_smile.',
     {},
     async () => {
       const results: string[] = ['📊 Indian Market Overview', ''];
@@ -973,7 +973,7 @@ export function createServer(): McpServer {
 
   server.tool(
     'market_status',
-    'Check if the Indian stock market (NSE) is currently open or closed. Returns market status with trading hours info. Use before placing trades or to explain why data may be stale. Accounts for weekends and Indian market holidays.',
+    'Report whether the NSE equity and F&O market is open right now, with session hours, from the clock and the bundled holiday calendar (no network call). Use it to explain why data looks stale or end-of-day, or before suggesting anything intraday.',
     {},
     async () => {
       const status = getMarketStatusInfo();
@@ -985,7 +985,7 @@ export function createServer(): McpServer {
 
   server.tool(
     'lot_size',
-    'Get the F&O lot size (number of shares per contract) for any NSE stock or index. Essential for calculating strategy costs, margin, and position sizing. Returns the current lot size as defined by NSE.',
+    'Return the F&O lot size (shares per contract) for an NSE underlying from the latest NSE F&O contract file, falling back to a bundled table, and saying so, when that file cannot be fetched. Use it to turn per-share premiums into per-lot rupees for your own calculations; build_strategy, custom_strategy and estimate_margin already apply it.',
     {
       symbol: z.string().trim().min(1).max(30).describe('NSE F&O symbol, e.g. NIFTY (65), BANKNIFTY (30), RELIANCE, TATASTEEL'),
     },
@@ -1010,7 +1010,7 @@ export function createServer(): McpServer {
 
   server.tool(
     'next_expiry',
-    'Get the next upcoming F&O expiry date for an Indian stock or index. Weekly expiries exist only for NIFTY (Tuesday) and SENSEX (Thursday); all other contracts are monthly (NSE: last Tuesday, BSE: last Thursday), moved to the previous trading day on holidays. Use to determine time-to-expiry for Greeks calculations or strategy timing.',
+    'Get the next upcoming F&O expiry date for an Indian stock or index. Weekly expiries exist only for NIFTY (Tuesday) and SENSEX (Thursday); all other contracts are monthly (NSE: last Tuesday, BSE: last Thursday), moved to the previous trading day on holidays. Computed offline from exchange rules and the bundled holiday calendar; use it for time-to-expiry inputs to the Greeks tools, and get_expiry_dates for the expiries NSE actually lists.',
     {
       symbol: z.string().trim().min(1).max(30).describe('NSE F&O symbol, e.g. NIFTY, BANKNIFTY, RELIANCE'),
       weekly: z.boolean().optional().describe('If true, get the weekly expiry (NIFTY and SENSEX only)'),
@@ -1038,7 +1038,7 @@ export function createServer(): McpServer {
 
   server.tool(
     'get_price_history',
-    'Get daily OHLCV price history for an NSE index (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50, INDIAVIX) or any NSE-listed stock, from the official NSE end-of-day archives (bhavcopy). Use for trend context, support/resistance, recent range, or to feed volatility analysis. Works after hours and from networks where the live NSE API is blocked.',
+    'Get daily OHLCV price history for an NSE index (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50, INDIAVIX) or any NSE-listed stock, from the official NSE end-of-day archives (bhavcopy). Use for trend context, support/resistance, recent range, or to feed volatility analysis. Works after hours and from networks where the live NSE API is blocked. For live option prices use get_option_chain.',
     {
       symbol: z.string().trim().min(1).max(30).describe('Index (NIFTY, BANKNIFTY, INDIAVIX …) or NSE equity symbol (RELIANCE, TCS …)'),
       days: z.number().int().min(1).max(250).optional().describe('Number of trading sessions to return (default 20, max 250)'),
@@ -1068,7 +1068,7 @@ export function createServer(): McpServer {
 
   server.tool(
     'historical_volatility',
-    'Compare implied volatility with realised (historical) volatility for an Indian index or F&O stock — the key test for whether options are cheap or expensive. Returns close-to-close HV (10/20/60-day), Parkinson HV, where current HV sits in its 1-year range, current ATM IV, the IV/HV ratio with interpretation, and India VIX for indices. Use before choosing between premium-selling and premium-buying strategies.',
+    'Compare implied volatility with realised (historical) volatility for an Indian index or F&O stock — the key test for whether options are cheap or expensive. Returns close-to-close HV (10/20/60-day), Parkinson HV, where current HV sits in its 1-year range, current ATM IV, the IV/HV ratio with interpretation, and India VIX for indices. Use before choosing between premium-selling and premium-buying strategies. To rank today\'s IV against its own past instead, use iv_rank.',
     {
       symbol: z.string().trim().min(1).max(30).describe('NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY or an F&O stock like RELIANCE'),
       window: z.number().int().min(5).max(120).optional().describe('Main HV look-back in trading days (default 20)'),
@@ -1135,16 +1135,16 @@ export function createServer(): McpServer {
 
   server.tool(
     'estimate_margin',
-    'Estimate the margin required for an options strategy (SPAN + Exposure margin).',
+    'Estimate the exchange margin (SPAN plus exposure) for option legs on an NSE underlying, using live spot and lot size, and show any premium received and hedge benefit. An approximation of NSE\'s SPAN method, so a broker\'s figure will differ: treat it as a sizing guide. Use it to see how much capital a trade blocks before calling position_sizing.',
     {
-      symbol: z.string().trim().min(1).max(30),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
       legs: z.array(z.object({
-        type: z.enum(['CE', 'PE']),
-        strike: z.number().positive(),
-        premium: z.number().min(0),
-        qty: z.number().int().positive().max(1000).default(1),
-        action: z.enum(['BUY', 'SELL']),
-      })).min(1).max(20),
+        type: z.enum(['CE', 'PE']).describe('CE = call, PE = put'),
+        strike: z.number().positive().describe('Strike price in ₹'),
+        premium: z.number().min(0).describe('Premium per share in ₹ (paid if BUY, received if SELL)'),
+        qty: z.number().int().positive().max(1000).default(1).describe('Number of lots for this leg (default 1)'),
+        action: z.enum(['BUY', 'SELL']).describe('BUY to go long the option, SELL to write it'),
+      })).min(1).max(20).describe('Option legs to margin, with premiums per share'),
     },
     async ({ symbol, legs }) => {
       const chain = await getChain(symbol.toUpperCase());
@@ -1172,13 +1172,13 @@ export function createServer(): McpServer {
 
   server.tool(
     'probability_of_profit',
-    'Calculate the Probability of Profit (POP) for an options strategy using log-normal distribution.',
+    'Estimate the probability that a strategy finishes profitable at expiry, from its breakevens, spot, IV and days to expiry, assuming log-normal prices. Pure calculation. Set strategy_type to CREDIT when profit lies between the breakevens (for example a short strangle) and DEBIT when it lies outside them (for example a long straddle). Take the breakevens from build_strategy, custom_strategy or calculate_payoff.',
     {
       breakevens: z.array(z.number().positive()).min(1).max(10).describe('Breakeven price(s) of the strategy'),
-      spot_price: z.number(),
-      iv: z.number().positive().max(500).describe('IV as percentage'),
-      days_to_expiry: z.number().min(0).max(3650),
-      strategy_type: z.enum(['CREDIT', 'DEBIT']),
+      spot_price: z.number().positive().describe('Current underlying price'),
+      iv: z.number().positive().max(500).describe('Annualised implied volatility in percent, e.g. 15 for 15%'),
+      days_to_expiry: z.number().min(0).max(3650).describe('Calendar days until expiry'),
+      strategy_type: z.enum(['CREDIT', 'DEBIT']).describe('CREDIT: profit between the breakevens; DEBIT: profit beyond them'),
     },
     async ({ breakevens, spot_price, iv, days_to_expiry, strategy_type }) => {
       const pop = probabilityOfProfit(breakevens, spot_price, iv / 100, days_to_expiry, strategy_type);
@@ -1191,7 +1191,7 @@ export function createServer(): McpServer {
 
   server.tool(
     'position_sizing',
-    'Calculate optimal position size based on capital and risk tolerance.',
+    'Work out how many lots to trade so the worst-case loss stays within a fixed share of capital: lots = floor(capital × risk% ÷ max loss per lot). Pure calculation. Take the max loss per lot from build_strategy, custom_strategy or calculate_payoff. Returns 0 lots, with the reason, when one lot already exceeds the risk budget.',
     {
       capital: z.number().positive().describe('Total trading capital in ₹'),
       risk_percent: z.number().positive().max(100).describe('Max % of capital to risk per trade (e.g. 2)'),
@@ -1224,11 +1224,11 @@ export function createServer(): McpServer {
 
   server.tool(
     'scan_high_oi',
-    'Find strikes with the highest Open Interest buildup — indicates significant institutional positioning.',
+    'List the 10 call strikes and 10 put strikes with the largest open interest for one NSE underlying and expiry, each with its OI and LTP, optionally ignoring strikes below min_oi contracts. A plain screen with no interpretation; use highest_oi_strikes when you want the same data read as support and resistance.',
     {
-      symbol: z.string().trim().min(1).max(30),
-      expiry: z.string().trim().min(1).optional(),
-      min_oi: z.number().min(0).optional().describe('Minimum OI threshold'),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
+      min_oi: z.number().min(0).optional().describe('Ignore strikes with open interest at or below this many contracts (default 0)'),
     },
     async ({ symbol, expiry, min_oi }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -1260,11 +1260,11 @@ export function createServer(): McpServer {
 
   server.tool(
     'unusual_activity',
-    'Detect unusual options activity — strikes with abnormally high volume relative to open interest.',
+    'Flag option strikes on one NSE underlying and expiry where the session\'s traded volume is high relative to open interest (volume ÷ OI above threshold, default 0.5), up to 20 sorted by ratio. Use it to spot fresh, possibly speculative, trading; for where positions are being built, use oi_change_analysis.',
     {
-      symbol: z.string().trim().min(1).max(30),
-      expiry: z.string().trim().min(1).optional(),
-      threshold: z.number().positive().optional().describe('Volume/OI ratio threshold (default: 0.5)'),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
+      threshold: z.number().positive().optional().describe('Flag strikes whose volume ÷ open interest exceeds this ratio (default 0.5)'),
     },
     async ({ symbol, expiry, threshold: thresh }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
