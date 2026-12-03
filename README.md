@@ -20,6 +20,9 @@
   <img src="docs/demo.png" alt="Indian Option MCP: live NIFTY option chain excerpt (spot 25,606.95, 8 Dec expiry, 2 Dec 2026 10:29 IST) with ATM IV 16.1%, HV20 18.6%, IV/HV20 0.87 and India VIX 15.77, from the get_option_chain and historical_volatility tools" width="900" />
 </p>
 
+> [!IMPORTANT]
+> **Not investment advice.** This server gives analytics and calculators only. It does not place orders and is not a SEBI-registered adviser. Market data comes from NSE's public website and end-of-day archives (or your own Zerodha Kite account): it can be delayed, incomplete or unavailable, and NSE can change or block these endpoints at any time. Check prices and numbers with your broker before you trade. Options trading carries a high risk of loss.
+
 ---
 
 ## ⚡ Install in 30 seconds
@@ -343,6 +346,13 @@ KITE_ACCESS_TOKEN=your_access_token  # refreshed daily
 
 > Get credentials from [developers.kite.trade](https://developers.kite.trade/)
 
+Check that Kite works with your keys (they are read from the environment, never printed):
+
+```bash
+export KITE_API_KEY=... KITE_ACCESS_TOKEN=...
+pnpm run build && pnpm run kite-check NIFTY
+```
+
 ---
 
 ## ⚙️ Environment Variables
@@ -359,6 +369,7 @@ cp .env.example .env
 | `KITE_API_KEY` | — | Zerodha Kite API key (only if `zerodha`) |
 | `KITE_API_SECRET` | — | Zerodha Kite API secret (only if `zerodha`) |
 | `KITE_ACCESS_TOKEN` | — | Zerodha session token, refreshed daily (only if `zerodha`) |
+| `RISK_FREE_RATE` | `7` | Annual risk-free rate in percent for Black-Scholes, IV and probability of profit. Brokers differ: some quote IV with `0`, which reads about 1 point higher on near-month options |
 | `INDIAN_OPTION_MCP_CACHE_DIR` | `~/.cache/indian-option-mcp` | Where downloaded NSE archive files are kept (past files never change). `off` disables the disk cache |
 
 ---

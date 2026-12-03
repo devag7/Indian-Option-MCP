@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `RISK_FREE_RATE` environment variable (percent) sets the default rate for Black-Scholes, implied volatility, probability of profit and position analysis. Default stays 7%; `0` matches brokers that quote IV without an interest rate.
+- `pnpm run kite-check` tests the Zerodha Kite data source live with your own keys.
+- A clear "not investment advice" and data-source disclaimer at the top of the README.
+
+### Changed
+- Upgraded to zod 4 (clears the zod 3 security advisory).
+
 ## [1.3.1] - 2026-12-03
 
 Full audit: every tool was called end to end through the built bundle (`pnpm run smoke`), plus an independent code review and a comparison with the official MCP reference servers.

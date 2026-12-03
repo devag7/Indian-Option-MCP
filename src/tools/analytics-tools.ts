@@ -4,6 +4,7 @@
  * open-position analysis.
  */
 
+import { DEFAULT_RISK_FREE_RATE } from '../utils/rate.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
@@ -21,7 +22,7 @@ import { analyzePosition, yearsUntil, type PositionLeg } from '../engine/positio
 import { formatCurrency, formatNumber } from '../utils/format.js';
 import { expiryDateKey } from '../utils/date.js';
 
-const R = 0.07;
+const R = DEFAULT_RISK_FREE_RATE;
 const IV_BUDGET_MS = 30_000;
 
 type GetChain = (symbol: string, expiry?: string) => Promise<OptionChainData>;

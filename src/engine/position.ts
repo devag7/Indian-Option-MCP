@@ -4,6 +4,7 @@
  * position (options and futures, any mix of expiries).
  */
 
+import { DEFAULT_RISK_FREE_RATE } from '../utils/rate.js';
 import { calculateGreeks, optionPrice } from './black-scholes.js';
 
 const YEAR_MS = 365 * 86_400_000;
@@ -82,7 +83,7 @@ export function analyzePosition(
   legs: readonly PositionLeg[],
   spot: number,
   nowMs: number,
-  r = 0.07,
+  r = DEFAULT_RISK_FREE_RATE,
   moves: readonly number[] = [-5, -3, -2, -1, 0, 1, 2, 3, 5],
 ): PositionReport {
   if (!legs.length) throw new Error('position has no legs');

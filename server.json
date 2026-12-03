@@ -40,6 +40,11 @@
           "isSecret": true
         },
         {
+          "name": "RISK_FREE_RATE",
+          "description": "Annual risk-free rate in percent used by Black-Scholes, IV and probability of profit (default 7; 0 matches brokers that quote IV without interest)",
+          "isRequired": false
+        },
+        {
           "name": "INDIAN_OPTION_MCP_CACHE_DIR",
           "description": "Folder for cached NSE archive files; 'off' disables the disk cache",
           "isRequired": false

@@ -4,6 +4,7 @@
  * resources, and prompts for the Indian Options analytics platform.
  */
 
+import { DEFAULT_RISK_FREE_RATE, DEFAULT_RATE_PCT } from './utils/rate.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
@@ -114,7 +115,7 @@ export function createServer(): McpServer {
         'Indian NSE F&O options analytics. Market data comes from NSE: live when NSE allows the connection, ' +
         'otherwise the previous session from the official end-of-day archives (tool output says which). ' +
         'Strikes and premiums are in rupees; OI and volume in contracts (lots). Calculators use Black-Scholes ' +
-        'with r = 7% unless a rate is given. Results are analytics, not investment advice, and no tool places orders.',
+        `with r = ${DEFAULT_RATE_PCT}% unless a rate is given (set RISK_FREE_RATE to change the default). ` + 'Results are analytics, not investment advice, and no tool places orders.',
     },
   ));
 
@@ -279,11 +280,11 @@ export function createServer(): McpServer {
       expiry_days: z.number().min(0).max(3650).describe('Days to expiry'),
       iv: z.number().positive().max(500).describe('Implied Volatility as percentage, e.g. 15 for 15%'),
       type: z.enum(['CE', 'PE']).describe('Option type: CE (Call) or PE (Put)'),
-      rate: z.number().min(-5).max(50).optional().describe('Risk-free rate in % (default: 7% for India)'),
+      rate: z.number().min(-5).max(50).optional().describe(`Risk-free rate in % (default: ${DEFAULT_RATE_PCT})`),
     },
     async ({ spot, strike, expiry_days, iv, type, rate }) => {
       const T = Math.max(expiry_days / 365, 1 / (365 * 24));
-      const r = (rate ?? 7) / 100;
+      const r = (rate ?? DEFAULT_RATE_PCT) / 100;
       const sigma = iv / 100;
 
       const greeks = calculateGreeks(spot, strike, T, r, sigma, 0, type);
@@ -313,11 +314,11 @@ export function createServer(): McpServer {
       strike: z.number().positive().describe('Strike price'),
       expiry_days: z.number().min(0).max(3650).describe('Days to expiry'),
       type: z.enum(['CE', 'PE']).describe('Option type'),
-      rate: z.number().min(-5).max(50).optional().describe('Risk-free rate % (default: 7)'),
+      rate: z.number().min(-5).max(50).optional().describe(`Risk-free rate % (default: ${DEFAULT_RATE_PCT})`),
     },
     async ({ market_price, spot, strike, expiry_days, type, rate }) => {
       const T = Math.max(expiry_days / 365, 1 / (365 * 24));
-      const r = (rate ?? 7) / 100;
+      const r = (rate ?? DEFAULT_RATE_PCT) / 100;
       const iv = calculateIV(market_price, spot, strike, T, r, type);
 
       if (iv === null) {
@@ -339,11 +340,11 @@ export function createServer(): McpServer {
       expiry_days: z.number().min(0).max(3650).describe('Days to expiry'),
       iv: z.number().positive().max(500).describe('IV as percentage'),
       type: z.enum(['CE', 'PE']).describe('Option type'),
-      rate: z.number().min(-5).max(50).optional().describe('Risk-free rate % (default: 7)'),
+      rate: z.number().min(-5).max(50).optional().describe(`Risk-free rate % (default: ${DEFAULT_RATE_PCT})`),
     },
     async ({ spot, strike, expiry_days, iv, type, rate }) => {
       const T = Math.max(expiry_days / 365, 1 / (365 * 24));
-      const price = optionPrice(spot, strike, T, (rate ?? 7) / 100, iv / 100, 0, type);
+      const price = optionPrice(spot, strike, T, (rate ?? DEFAULT_RATE_PCT) / 100, iv / 100, 0, type);
       return {
         content: [{ type: 'text' as const, text: `Theoretical ${type} ${strike} price: ₹${price.toFixed(2)} (Spot: ₹${spot}, IV: ${iv}%, DTE: ${expiry_days})` }],
       };
@@ -362,8 +363,8 @@ export function createServer(): McpServer {
     },
     async ({ spot, strike, iv, days_to_expiry, type }) => {
       const T = Math.max(days_to_expiry / 365, 1 / (365 * 24));
-      const greeks = calculateGreeks(spot, strike, T, 0.07, iv / 100, 0, type);
-      const price = optionPrice(spot, strike, T, 0.07, iv / 100, 0, type);
+      const greeks = calculateGreeks(spot, strike, T, DEFAULT_RISK_FREE_RATE, iv / 100, 0, type);
+      const price = optionPrice(spot, strike, T, DEFAULT_RISK_FREE_RATE, iv / 100, 0, type);
 
       const text = [
         `🔮 What-If: ${type} ${strike} @ Spot ₹${spot}, IV ${iv}%, DTE ${days_to_expiry}`,
@@ -433,7 +434,7 @@ export function createServer(): McpServer {
         }
         const now = Date.now();
         const ivOf = (q: { impliedVolatility: number; lastPrice: number }, exp: string) =>
-          q.impliedVolatility > 0 ? q.impliedVolatility / 100 : calculateIV(q.lastPrice, spot, short.strike, yearsUntil(exp, now), 0.07, short.type) ?? 0.15;
+          q.impliedVolatility > 0 ? q.impliedVolatility / 100 : calculateIV(q.lastPrice, spot, short.strike, yearsUntil(exp, now), DEFAULT_RISK_FREE_RATE, short.type) ?? 0.15;
         const rep = analyzePosition([
           { type: short.type, strike: short.strike, expiry: nearExpiry, action: 'SELL', units: lotSize, entryPrice: nearRow.lastPrice, currentPrice: nearRow.lastPrice, iv: ivOf(nearRow, nearExpiry) },
           { type: long.type, strike: long.strike, expiry: farExpiry, action: 'BUY', units: lotSize, entryPrice: farRow.lastPrice, currentPrice: farRow.lastPrice, iv: ivOf(farRow, farExpiry) },
