@@ -359,11 +359,7 @@ cp .env.example .env
 | `KITE_API_KEY` | — | Zerodha Kite API key (only if `zerodha`) |
 | `KITE_API_SECRET` | — | Zerodha Kite API secret (only if `zerodha`) |
 | `KITE_ACCESS_TOKEN` | — | Zerodha session token, refreshed daily (only if `zerodha`) |
-| `CACHE_TTL_SECONDS` | `5` | Real-time data cache lifetime in seconds |
-| `INSTRUMENT_CACHE_TTL_HOURS` | `12` | Instrument master cache lifetime in hours |
-| `RISK_FREE_RATE` | `0.07` | Annual risk-free rate for Black-Scholes (7% = Indian 10Y bond) |
-| `LOG_LEVEL` | `info` | Logging verbosity — `debug`, `info`, `warn`, `error` |
-| `INDIAN_OPTION_MCP_CACHE_DIR` | `~/.cache/indian-option-mcp/nse-archives` | Where downloaded NSE archive files are kept (past files never change). `off` disables the disk cache |
+| `INDIAN_OPTION_MCP_CACHE_DIR` | `~/.cache/indian-option-mcp` | Where downloaded NSE archive files are kept (past files never change). `off` disables the disk cache |
 
 ---
 
@@ -373,35 +369,38 @@ cp .env.example .env
 indian-option-mcp/
 ├── src/
 │   ├── index.ts                    # Entry point — stdio transport
-│   ├── server.ts                   # MCP server — all 35+ tools registered here
-│   ├── config.ts                   # Zod-validated env configuration
+│   ├── server.ts                   # MCP server — core tools, resource and prompts
+│   ├── tools/
+│   │   ├── analytics-tools.ts      # iv_rank, fii_dii_positioning, futures_analysis, analyze_position
+│   │   └── tool-metadata.ts        # Titles and read-only annotations for every tool
 │   │
 │   ├── data/
 │   │   ├── providers/
-│   │   │   ├── base.provider.ts    # Abstract data provider interface
-│   │   │   ├── nse.provider.ts     # NSE India scraper (default)
+│   │   │   ├── base.provider.ts    # Data provider interface
+│   │   │   ├── nse.provider.ts     # Live NSE API (default)
+│   │   │   ├── nse-archives.ts     # Official NSE end-of-day archives (bhavcopies, participant OI)
+│   │   │   ├── eod-option-chain.ts # Option chain rebuilt from the F&O bhavcopy
 │   │   │   └── zerodha.provider.ts # Kite Connect API client
-│   │   ├── provider-factory.ts     # Provider factory pattern
+│   │   ├── provider-factory.ts     # Picks the provider from DATA_PROVIDER
+│   │   ├── iv-history.ts           # Daily ATM IV history (for iv_rank), cached on disk
 │   │   ├── cache/
-│   │   │   ├── memory-cache.ts     # TTL-based in-memory cache
-│   │   │   └── instrument-cache.ts # Long-lived instrument master cache
-│   │   ├── constants/
-│   │   │   ├── lot-sizes.ts        # F&O lot sizes (NIFTY=65, BANKNIFTY=30, etc.)
-│   │   │   ├── expiry-calendar.ts  # Expiry date calculations
-│   │   │   └── indices.ts          # Index metadata & strike intervals
-│   │   └── models/
-│   │       ├── option-chain.ts     # Option chain data models
-│   │       ├── instrument.ts       # Instrument definitions
-│   │       ├── quote.ts            # Quote/tick models
-│   │       ├── strategy.ts         # Strategy type definitions
-│   │       └── index.ts            # Model barrel exports
+│   │   │   └── memory-cache.ts     # TTL-based in-memory cache
+│   │   └── constants/
+│   │       ├── lot-sizes.ts        # Fallback F&O lot sizes (live values come from NSE)
+│   │       ├── expiry-calendar.ts  # Expiry rules and NSE holidays
+│   │       └── indices.ts          # Index metadata & strike intervals
 │   │
 │   ├── engine/
 │   │   ├── black-scholes.ts        # Option pricing & Greeks (Δ, Γ, Θ, ν, ρ)
-│   │   ├── implied-volatility.ts   # IV solver (Newton-Raphson)
-│   │   ├── iv-surface.ts           # IV Smile, Skew, Rank, Percentile, HV
+│   │   ├── implied-volatility.ts   # IV solver (Newton-Raphson + bisection)
+│   │   ├── iv-surface.ts           # IV smile, skew, rank, percentile
+│   │   ├── historical-volatility.ts# Close-to-close and Parkinson HV
+│   │   ├── atm-iv.ts               # ATM IV from closing prices
 │   │   ├── strategy-builder.ts     # 34 strategy templates + builder
 │   │   ├── payoff.ts               # Payoff/P&L at expiry engine
+│   │   ├── position.ts             # Open-position P&L, Greeks and scenarios
+│   │   ├── futures.ts              # Basis, carry, rollover, OI build-up
+│   │   ├── participants.ts         # FII/DII/Pro/Client positioning
 │   │   ├── max-pain.ts             # Max Pain calculator
 │   │   ├── pcr.ts                  # Put-Call Ratio analyzer
 │   │   ├── oi-analysis.ts          # OI distribution & activity detection
@@ -409,11 +408,11 @@ indian-option-mcp/
 │   │   └── risk-metrics.ts         # POP, Kelly, position sizing
 │   │
 │   └── utils/
-│       ├── date.ts                 # Market hours, DTE, expiry helpers
+│       ├── date.ts                 # Market hours, DTE, expiry helpers (IST)
 │       ├── format.ts               # Currency, number, OI formatting
-│       ├── math.ts                 # Normal CDF, statistical functions
-│       └── logger.ts               # Stderr-only logger (MCP-safe)
+│       └── math.ts                 # Normal CDF, statistical functions
 │
+├── scripts/smoke.mjs               # End-to-end test: calls every tool through the built bundle
 ├── dist/                           # Compiled output
 ├── package.json
 ├── tsconfig.json

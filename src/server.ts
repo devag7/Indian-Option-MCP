@@ -23,10 +23,12 @@ import {
 } from './engine/iv-surface.js';
 import { STRATEGIES, buildStrategy, suggestStrategies, listStrategies } from './engine/strategy-builder.js';
 import { estimateMargin } from './engine/margin-calculator.js';
-import { probabilityOfProfit, riskRewardRatio, kellyFraction, optimalPositionSize } from './engine/risk-metrics.js';
+import { analyzePosition, yearsUntil } from './engine/position.js';
+import { probabilityOfProfit, kellyFraction, optimalPositionSize } from './engine/risk-metrics.js';
 
 // Constants
 import { getLotSize } from './data/constants/lot-sizes.js';
+import { resolveLotSize, assertFnOSymbol } from './data/lot-size.js';
 import { nseArchives, archiveIndexName } from './data/providers/nse-archives.js';
 import {
   closeToCloseVol,
@@ -39,12 +41,13 @@ import { getNextExpiry, getAllExpiries, hasWeeklyExpiry, isExpiryDay as checkExp
 import { INDICES, getIndexByTradingSymbol } from './data/constants/indices.js';
 
 // Utils
-import { daysToExpiry, isMarketOpen, getMarketStatusInfo } from './utils/date.js';
+import { daysToExpiry, isMarketOpen, getMarketStatusInfo, expiryDateKey, todayKeyIST } from './utils/date.js';
 import { formatCurrency, formatNumber, formatPercent, formatLargeNumber, formatOI, nearestStrike } from './utils/format.js';
 
 // Types — use the provider's own interface, not the model
 import type { OptionChainData, OptionData } from './data/providers/base.provider.js';
 import { registerAnalyticsTools } from './tools/analytics-tools.js';
+import { withToolMetadata } from './tools/tool-metadata.js';
 
 const provider = createDataProvider();
 const chainCache = new MemoryCache<OptionChainData>({ maxSize: 50, ttlMs: 10000 });
@@ -70,31 +73,97 @@ async function ensureProvider(): Promise<void> {
   await providerInitPromise;
 }
 
+/** A tool result the client should treat as a failed call (MCP `isError`). */
+function fail(text: string) {
+  return { content: [{ type: 'text' as const, text }], isError: true as const };
+}
+
+/** Reward/risk for display: never prints "Infinity". */
+function formatRewardRisk(maxProfit: number, maxLoss: number): string {
+  if (maxProfit === Infinity) return 'Unlimited reward';
+  if (maxLoss === -Infinity) return 'Unlimited risk';
+  if (maxLoss >= 0) return 'No risk at expiry';
+  if (maxProfit <= 0) return 'No reward at expiry';
+  return (maxProfit / Math.abs(maxLoss)).toFixed(2);
+}
+
+/** Average of the call and put IV (percent) that are actually quoted, or 0. */
+function atmIvPercent(row: OptionChainRowLike): number {
+  const ivs = [row.CE?.impliedVolatility, row.PE?.impliedVolatility].filter((v): v is number => !!v && v > 0);
+  return ivs.length ? ivs.reduce((a, b) => a + b, 0) / ivs.length : 0;
+}
+type OptionChainRowLike = { CE?: { impliedVolatility?: number }; PE?: { impliedVolatility?: number } };
+
+/** Standard normal two-sided coverage for a sigma multiple, e.g. 1 → 68.3 %. */
+function sigmaCoverage(k: number): number {
+  // Abramowitz–Stegun erf approximation, |error| < 1.5e-7.
+  const x = k / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * x);
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return y * 100;
+}
+
 /** Server version; keep in step with package.json and server.json. */
-export const SERVER_VERSION = '1.3.0';
+export const SERVER_VERSION = '1.3.1';
 
 export function createServer(): McpServer {
-  const server = new McpServer({
-    name: 'indian-option-mcp',
-    version: SERVER_VERSION,
-  });
+  const server = withToolMetadata(new McpServer(
+    { name: 'indian-option-mcp', version: SERVER_VERSION },
+    {
+      instructions:
+        'Indian NSE F&O options analytics. Market data comes from NSE: live when NSE allows the connection, ' +
+        'otherwise the previous session from the official end-of-day archives (tool output says which). ' +
+        'Strikes and premiums are in rupees; OI and volume in contracts (lots). Calculators use Black-Scholes ' +
+        'with r = 7% unless a rate is given. Results are analytics, not investment advice, and no tool places orders.',
+    },
+  ));
 
   // Fire-and-forget: start init in background (but don't block server startup)
   ensureProvider().catch(() => {});
 
   // Helper to get cached option chain (ensures provider is ready)
-  async function getChain(symbol: string, expiry?: string): Promise<OptionChainData> {
+  async function getChain(symbol: string, expiryInput?: string): Promise<OptionChainData> {
+    // Normalise "29-dec-2026" / "29-Dec-2026" / "2026-12-29" to one form.
+    const expiry = expiryInput ? expiryDateKey(expiryInput) : undefined; // throws on a malformed date
+    if (expiry && expiry < todayKeyIST()) {
+      throw new Error(`Expiry ${expiryInput} is in the past. Use get_expiry_dates for the listed expiries.`);
+    }
+    await assertFnOSymbol(symbol);
     await ensureProvider();
     const key = `${symbol}:${expiry || 'nearest'}`;
-    return chainCache.getOrFetch(key, () => provider.getOptionChain(symbol, expiry));
+    const chain = await chainCache.getOrFetch(key, () => provider.getOptionChain(symbol, expiry));
+    if (!chain.rows.length) {
+      chainCache.delete(key);
+      throw new Error(
+        `No strikes for ${symbol}${expiry ? ` expiry ${expiry}` : ''}. Listed expiries: ${chain.expiryDates.join(', ') || 'none'}.`,
+      );
+    }
+    return chain;
   }
 
   registerAnalyticsTools(server, getChain);
 
   // Helper: get index info (strike interval etc)
-  function getStrikeInterval(symbol: string): number {
+  function getStrikeInterval(symbol: string, chain?: OptionChainData): number {
     const info = getIndexByTradingSymbol(symbol);
-    return info?.strikeInterval ?? 50;
+    if (info?.strikeInterval) return info.strikeInterval;
+    // Stocks: read the listed strike gap around the money (the most common
+    // step among the ~20 strikes nearest spot) instead of assuming 50.
+    if (chain?.rows.length) {
+      const near = chain.rows
+        .map((r) => r.strikePrice)
+        .sort((a, b) => Math.abs(a - chain.underlyingValue) - Math.abs(b - chain.underlyingValue))
+        .slice(0, 20)
+        .sort((a, b) => a - b);
+      const counts = new Map<number, number>();
+      for (let i = 1; i < near.length; i++) {
+        const d = Number((near[i]! - near[i - 1]!).toFixed(4));
+        if (d > 0) counts.set(d, (counts.get(d) ?? 0) + 1);
+      }
+      const best = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+      if (best) return best[0];
+    }
+    return 50;
   }
 
   // ════════════════════════════════════════════════════════════
@@ -105,12 +174,15 @@ export function createServer(): McpServer {
     'get_option_chain',
     'Get the complete option chain for an Indian F&O symbol (NIFTY, BANKNIFTY, RELIANCE, etc.) with strike prices, LTP, Open Interest, IV, volume, bid/ask for both calls and puts.',
     {
-      symbol: z.string().describe('Underlying symbol, e.g. NIFTY, BANKNIFTY, RELIANCE'),
-      expiry: z.string().optional().describe('Expiry date (DD-Mon-YYYY or YYYY-MM-DD). Defaults to nearest expiry.'),
-      strike_range: z.number().optional().describe('Number of strikes around ATM to include (default: 10)'),
+      symbol: z.string().trim().min(1).max(30).describe('Underlying symbol, e.g. NIFTY, BANKNIFTY, RELIANCE'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry date (DD-Mon-YYYY or YYYY-MM-DD). Defaults to nearest expiry.'),
+      strike_range: z.number().int().min(0).max(200).optional().describe('Number of strikes around ATM to include (default: 10)'),
     },
     async ({ symbol, expiry, strike_range }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
+      if (!chain.rows.length) {
+        return fail(`No strikes found for ${symbol.toUpperCase()}${expiry ? ` expiry ${expiry}` : ''}. Listed expiries: ${chain.expiryDates.join(', ') || 'none'}.`);
+      }
       const range = strike_range ?? 10;
       const spotPrice = chain.underlyingValue;
 
@@ -167,7 +239,7 @@ export function createServer(): McpServer {
     'get_expiry_dates',
     'Get all available F&O expiry dates for an Indian stock or index. Use to find weekly/monthly expiries before building strategies. Returns a numbered list of expiry dates sorted chronologically.',
     {
-      symbol: z.string().describe('NSE underlying symbol, e.g. NIFTY, BANKNIFTY, RELIANCE, TATASTEEL'),
+      symbol: z.string().trim().min(1).max(30).describe('NSE underlying symbol, e.g. NIFTY, BANKNIFTY, RELIANCE, TATASTEEL'),
     },
     async ({ symbol }) => {
       const chain = await getChain(symbol.toUpperCase());
@@ -184,7 +256,7 @@ export function createServer(): McpServer {
     'get_spot_price',
     'Get the current spot/underlying price of an Indian stock or index from NSE. Use this to check the latest price before calculating Greeks or building strategies. Returns spot price with timestamp.',
     {
-      symbol: z.string().describe('NSE underlying symbol, e.g. NIFTY, BANKNIFTY, RELIANCE, INFY'),
+      symbol: z.string().trim().min(1).max(30).describe('NSE underlying symbol, e.g. NIFTY, BANKNIFTY, RELIANCE, INFY'),
     },
     async ({ symbol }) => {
       const chain = await getChain(symbol.toUpperCase());
@@ -202,12 +274,12 @@ export function createServer(): McpServer {
     'calculate_greeks',
     'Calculate all Option Greeks (Delta, Gamma, Theta, Vega, Rho) for a given option using Black-Scholes model.',
     {
-      spot: z.number().describe('Current underlying price'),
-      strike: z.number().describe('Option strike price'),
-      expiry_days: z.number().describe('Days to expiry'),
-      iv: z.number().describe('Implied Volatility as percentage, e.g. 15 for 15%'),
+      spot: z.number().positive().describe('Current underlying price'),
+      strike: z.number().positive().describe('Option strike price'),
+      expiry_days: z.number().min(0).max(3650).describe('Days to expiry'),
+      iv: z.number().positive().max(500).describe('Implied Volatility as percentage, e.g. 15 for 15%'),
       type: z.enum(['CE', 'PE']).describe('Option type: CE (Call) or PE (Put)'),
-      rate: z.number().optional().describe('Risk-free rate in % (default: 7% for India)'),
+      rate: z.number().min(-5).max(50).optional().describe('Risk-free rate in % (default: 7% for India)'),
     },
     async ({ spot, strike, expiry_days, iv, type, rate }) => {
       const T = Math.max(expiry_days / 365, 1 / (365 * 24));
@@ -236,12 +308,12 @@ export function createServer(): McpServer {
     'calculate_iv',
     'Calculate Implied Volatility from the market price of an option using Newton-Raphson method.',
     {
-      market_price: z.number().describe('Current market premium of the option'),
-      spot: z.number().describe('Underlying spot price'),
-      strike: z.number().describe('Strike price'),
-      expiry_days: z.number().describe('Days to expiry'),
+      market_price: z.number().positive().describe('Current market premium of the option'),
+      spot: z.number().positive().describe('Underlying spot price'),
+      strike: z.number().positive().describe('Strike price'),
+      expiry_days: z.number().min(0).max(3650).describe('Days to expiry'),
       type: z.enum(['CE', 'PE']).describe('Option type'),
-      rate: z.number().optional().describe('Risk-free rate % (default: 7)'),
+      rate: z.number().min(-5).max(50).optional().describe('Risk-free rate % (default: 7)'),
     },
     async ({ market_price, spot, strike, expiry_days, type, rate }) => {
       const T = Math.max(expiry_days / 365, 1 / (365 * 24));
@@ -249,7 +321,7 @@ export function createServer(): McpServer {
       const iv = calculateIV(market_price, spot, strike, T, r, type);
 
       if (iv === null) {
-        return { content: [{ type: 'text' as const, text: 'Could not converge on IV. Check inputs (option may be deep ITM/OTM or near expiry).' }] };
+        return fail('Could not solve for IV: the price is outside what any volatility can produce (below intrinsic value or above the no-arbitrage bound), or expiry is too close. Check market_price, spot and strike.');
       }
 
       return {
@@ -262,12 +334,12 @@ export function createServer(): McpServer {
     'calculate_option_price',
     'Calculate theoretical option price using Black-Scholes model.',
     {
-      spot: z.number().describe('Underlying price'),
-      strike: z.number().describe('Strike price'),
-      expiry_days: z.number().describe('Days to expiry'),
-      iv: z.number().describe('IV as percentage'),
+      spot: z.number().positive().describe('Underlying price'),
+      strike: z.number().positive().describe('Strike price'),
+      expiry_days: z.number().min(0).max(3650).describe('Days to expiry'),
+      iv: z.number().positive().max(500).describe('IV as percentage'),
       type: z.enum(['CE', 'PE']).describe('Option type'),
-      rate: z.number().optional().describe('Risk-free rate % (default: 7)'),
+      rate: z.number().min(-5).max(50).optional().describe('Risk-free rate % (default: 7)'),
     },
     async ({ spot, strike, expiry_days, iv, type, rate }) => {
       const T = Math.max(expiry_days / 365, 1 / (365 * 24));
@@ -282,10 +354,10 @@ export function createServer(): McpServer {
     'what_if_greeks',
     'What-if scenario: Show how Greeks change under hypothetical spot price, IV, or time conditions.',
     {
-      spot: z.number().describe('Hypothetical spot price'),
-      strike: z.number().describe('Strike price'),
-      iv: z.number().describe('Hypothetical IV %'),
-      days_to_expiry: z.number().describe('Hypothetical days to expiry'),
+      spot: z.number().positive().describe('Hypothetical spot price'),
+      strike: z.number().positive().describe('Strike price'),
+      iv: z.number().positive().max(500).describe('Hypothetical IV %'),
+      days_to_expiry: z.number().min(0).max(3650).describe('Hypothetical days to expiry'),
       type: z.enum(['CE', 'PE']).describe('Option type'),
     },
     async ({ spot, strike, iv, days_to_expiry, type }) => {
@@ -309,16 +381,20 @@ export function createServer(): McpServer {
     'build_strategy',
     'Build a pre-defined options strategy (Iron Condor, Bull Call Spread, Straddle, etc.) with real market prices for an Indian F&O symbol.',
     {
-      symbol: z.string().describe('Underlying symbol'),
-      expiry: z.string().optional().describe('Expiry date'),
+      symbol: z.string().trim().min(1).max(30).describe('Underlying symbol'),
+      expiry: z.string().trim().min(1).optional().describe('Expiry date'),
       strategy_name: z.string().describe('Strategy name: iron_condor, bull_call_spread, short_straddle, long_straddle, bear_put_spread, etc. Use list_strategies to see all.'),
-      otm_offset: z.number().optional().describe('Number of strikes away from ATM for OTM legs (default: varies by strategy)'),
+      otm_offset: z.number().int().min(0).max(50).optional().describe('Number of strikes away from ATM for OTM legs (default: varies by strategy)'),
     },
     async ({ symbol, expiry, strategy_name, otm_offset }) => {
+      const template = STRATEGIES[strategy_name.trim().toLowerCase()];
+      if (!template) {
+        return fail(`Unknown strategy "${strategy_name}". Available: ${Object.keys(STRATEGIES).join(', ')}.`);
+      }
       const chain = await getChain(symbol.toUpperCase(), expiry);
       const spot = chain.underlyingValue;
-      const strikeInterval = getStrikeInterval(symbol.toUpperCase());
-      const lotSize = getLotSize(symbol.toUpperCase());
+      const strikeInterval = getStrikeInterval(symbol.toUpperCase(), chain);
+      const lotSize = await resolveLotSize(symbol.toUpperCase());
 
       // Find ATM strike
       const atmStrike = chain.rows.reduce((closest, row) =>
@@ -336,19 +412,62 @@ export function createServer(): McpServer {
         spotPrice: spot,
         atmStrike,
         strikeInterval,
-        expiry: chain.expiryDates[0] ?? '',
+        expiry: chain.expiryDate || chain.expiryDates[0] || '',
         premiums,
         otmOffset: otm_offset,
       };
 
-      const template = STRATEGIES[strategy_name];
-      if (!template) {
-        return {
-          content: [{ type: 'text' as const, text: `Unknown strategy "${strategy_name}". Use list_strategies to see available strategies.` }],
-        };
+      const legs = buildStrategy(template.name, params);
+
+      // Calendar spreads: the long leg is the same strike in the next expiry.
+      if (template.name.startsWith('calendar_')) {
+        const nearExpiry = chain.expiryDate;
+        const farExpiry = chain.expiryDates.find((e) => e > nearExpiry);
+        if (!farExpiry) return fail(`${symbol.toUpperCase()} has no expiry after ${nearExpiry}, so a calendar spread cannot be built.`);
+        const far = await getChain(symbol.toUpperCase(), farExpiry);
+        const [short, long] = legs as [typeof legs[0], typeof legs[0]];
+        const farRow = far.rows.find((r) => r.strikePrice === long.strike)?.[long.type];
+        const nearRow = chain.rows.find((r) => r.strikePrice === short.strike)?.[short.type];
+        if (!farRow || !(farRow.lastPrice > 0) || !nearRow || !(nearRow.lastPrice > 0)) {
+          return fail(`No traded price for ${short.type} ${short.strike} in both ${nearExpiry} and ${farExpiry}.`);
+        }
+        const now = Date.now();
+        const ivOf = (q: { impliedVolatility: number; lastPrice: number }, exp: string) =>
+          q.impliedVolatility > 0 ? q.impliedVolatility / 100 : calculateIV(q.lastPrice, spot, short.strike, yearsUntil(exp, now), 0.07, short.type) ?? 0.15;
+        const rep = analyzePosition([
+          { type: short.type, strike: short.strike, expiry: nearExpiry, action: 'SELL', units: lotSize, entryPrice: nearRow.lastPrice, currentPrice: nearRow.lastPrice, iv: ivOf(nearRow, nearExpiry) },
+          { type: long.type, strike: long.strike, expiry: farExpiry, action: 'BUY', units: lotSize, entryPrice: farRow.lastPrice, currentPrice: farRow.lastPrice, iv: ivOf(farRow, farExpiry) },
+        ], spot, now);
+        const debit = farRow.lastPrice - nearRow.lastPrice;
+        const lines = [
+          `📋 ${template.displayName} — ${symbol.toUpperCase()}`,
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+          `📊 Spot: ₹${formatNumber(spot)} | Strike: ${short.strike} | Lot: ${lotSize}`,
+          `📅 Sell ${nearExpiry}, buy ${farExpiry}`,
+          `🎯 Outlook: ${template.outlook}`,
+          '',
+          '📐 Legs:',
+          `  🔴 SELL 1x ${short.type} ${short.strike} ${nearExpiry} @ ₹${nearRow.lastPrice.toFixed(2)}`,
+          `  🟢 BUY 1x ${long.type} ${long.strike} ${farExpiry} @ ₹${farRow.lastPrice.toFixed(2)}`,
+          '',
+          `💰 Net ${debit >= 0 ? 'Debit' : 'Credit'}: ₹${Math.abs(debit).toFixed(2)} per share (${formatCurrency(Math.abs(debit) * lotSize)} per lot)`,
+          '',
+          `At the ${nearExpiry} expiry (far leg valued with Black-Scholes at its current IV — an estimate):`,
+          `📈 Max Profit: ${rep.maxProfit === null ? 'Unlimited' : formatCurrency(rep.maxProfit)}`,
+          `📉 Max Loss:   ${rep.maxLoss === null ? 'Unlimited' : formatCurrency(rep.maxLoss)}`,
+          `📍 Breakevens: ${rep.breakevens.length ? rep.breakevens.map((b) => '₹' + formatNumber(b, 0)).join(', ') : 'none within ±30%'}`,
+          '',
+          `ℹ️ ${template.description}`,
+        ];
+        return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
       }
 
-      const legs = buildStrategy(strategy_name, params);
+      const unpriced = legs.filter((l) => !(premiums.get(`${l.strike}-${l.type}`)! > 0));
+      if (unpriced.length) {
+        return fail(
+          `${template.displayName} needs ${unpriced.map((l) => `${l.type} ${l.strike}`).join(', ')}, which ${unpriced.length > 1 ? 'have' : 'has'} no traded price in the ${chain.expiryDate} chain. Try a smaller otm_offset or another expiry.`,
+        );
+      }
 
       // Calculate payoff — map strategy legs to payoff legs (add expiry field)
       const payoffLegs = legs.map(l => ({
@@ -359,6 +478,12 @@ export function createServer(): McpServer {
         action: l.action,
         expiry: l.expiry,
       }));
+      // These strategies protect or monetise underlying you already hold:
+      // model one lot bought at spot (a zero-strike call pays S − spot).
+      const holdsUnderlying = ['covered_call', 'collar', 'protective_put'].includes(template.name);
+      if (holdsUnderlying) {
+        payoffLegs.push({ type: 'CE', strike: 0, premium: spot, qty: 1, action: 'BUY', expiry: chain.expiryDate });
+      }
 
       const payoff = calculatePayoffAtExpiry(
         payoffLegs,
@@ -379,19 +504,20 @@ export function createServer(): McpServer {
         `📋 ${template.displayName} — ${symbol.toUpperCase()}`,
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
         `📊 Spot: ₹${formatNumber(spot)} | ATM: ${atmStrike} | Lot: ${lotSize}`,
-        `📅 Expiry: ${chain.expiryDates[0]}`,
+        `📅 Expiry: ${chain.expiryDate}`,
         `🎯 Outlook: ${template.outlook}`,
         `⚠️ Risk Level: ${template.riskLevel}`,
         '',
         '📐 Legs:',
         ...legs.map(l => `  ${l.action === 'BUY' ? '🟢 BUY' : '🔴 SELL'} ${l.qty}x ${l.type} ${l.strike} @ ₹${l.premium.toFixed(2)}`),
+        ...(holdsUnderlying ? [`  📦 HOLD 1 lot of ${symbol.toUpperCase()} bought at spot ₹${formatNumber(spot)} (assumed; P&L below includes it)`] : []),
         '',
         `💰 Net Premium: ${isCredit ? '🟢 Credit' : '🔴 Debit'} ₹${Math.abs(netPremium).toFixed(2)} per share`,
         `   Per Lot: ${formatCurrency(Math.abs(netPremium) * lotSize)}`,
         '',
         `📈 Max Profit: ${payoff.maxProfit === Infinity ? 'Unlimited' : formatCurrency(payoff.maxProfit)}`,
         `📉 Max Loss:   ${payoff.maxLoss === -Infinity ? 'Unlimited' : formatCurrency(payoff.maxLoss)}`,
-        `⚖️ Risk/Reward: ${riskRewardRatio(payoff.maxProfit, Math.abs(payoff.maxLoss)).toFixed(2)}`,
+        `⚖️ Reward/Risk: ${formatRewardRisk(payoff.maxProfit, payoff.maxLoss)}`,
         `📍 Breakevens:  ${payoff.breakevens.map(b => '₹' + formatNumber(b, 0)).join(', ') || 'N/A'}`,
         '',
         `ℹ️ ${template.description}`,
@@ -407,28 +533,32 @@ export function createServer(): McpServer {
     'custom_strategy',
     'Build a custom multi-leg options strategy with specific strikes and actions.',
     {
-      symbol: z.string().describe('Underlying symbol'),
+      symbol: z.string().trim().min(1).max(30).describe('Underlying symbol'),
       legs: z.array(z.object({
         type: z.enum(['CE', 'PE']),
-        strike: z.number(),
+        strike: z.number().positive(),
         action: z.enum(['BUY', 'SELL']),
-        qty: z.number().default(1),
-      })).describe('Array of strategy legs'),
-      expiry: z.string().optional(),
+        qty: z.number().int().positive().max(1000).default(1),
+      })).min(1).max(20).describe('Array of strategy legs'),
+      expiry: z.string().trim().min(1).optional(),
     },
     async ({ symbol, legs, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
       const spot = chain.underlyingValue;
-      const lotSize = getLotSize(symbol.toUpperCase());
+      const lotSize = await resolveLotSize(symbol.toUpperCase());
 
-      // Get real premiums from market data
+      // Get real premiums from market data; refuse legs the chain cannot price.
+      const missing: string[] = [];
       const fullLegs = legs.map(l => {
         const row = chain.rows.find(r => r.strikePrice === l.strike);
-        const premium = l.type === 'CE'
-          ? row?.CE?.lastPrice ?? 0
-          : row?.PE?.lastPrice ?? 0;
-        return { ...l, premium, expiry: chain.expiryDates[0] ?? '' };
+        const premium = (l.type === 'CE' ? row?.CE?.lastPrice : row?.PE?.lastPrice) ?? 0;
+        if (!(premium > 0)) missing.push(`${l.type} ${l.strike}`);
+        return { ...l, premium, expiry: chain.expiryDate };
       });
+      if (missing.length) {
+        const strikes = chain.rows.map(r => r.strikePrice).sort((a, b) => Math.abs(a - spot) - Math.abs(b - spot)).slice(0, 7).sort((a, b) => a - b);
+        return fail(`No traded price for ${missing.join(', ')} in the ${symbol.toUpperCase()} ${chain.expiryDate} chain. Strikes near spot: ${strikes.join(', ')}.`);
+      }
 
       const payoff = calculatePayoffAtExpiry(
         fullLegs,
@@ -443,7 +573,7 @@ export function createServer(): McpServer {
 
       const lines = [
         `📋 Custom Strategy — ${symbol.toUpperCase()}`,
-        `Spot: ₹${formatNumber(spot)} | Lot: ${lotSize}`,
+        `Spot: ₹${formatNumber(spot)} | Lot: ${lotSize} | Expiry: ${chain.expiryDate}`,
         '',
         ...fullLegs.map(l => `  ${l.action === 'BUY' ? '🟢 BUY' : '🔴 SELL'} ${l.qty}x ${l.type} ${l.strike} @ ₹${l.premium.toFixed(2)}`),
         '',
@@ -513,13 +643,13 @@ export function createServer(): McpServer {
     {
       legs: z.array(z.object({
         type: z.enum(['CE', 'PE']),
-        strike: z.number(),
-        premium: z.number(),
-        qty: z.number().default(1),
+        strike: z.number().positive(),
+        premium: z.number().min(0),
+        qty: z.number().int().positive().max(1000).default(1),
         action: z.enum(['BUY', 'SELL']),
-      })),
-      spot_price: z.number().describe('Current spot price for range calculation'),
-      lot_size: z.number().describe('Lot size'),
+      })).min(1).max(20),
+      spot_price: z.number().positive().describe('Current spot price for range calculation'),
+      lot_size: z.number().int().positive().describe('Lot size'),
     },
     async ({ legs, spot_price, lot_size }) => {
       // Add expiry field required by the payoff engine
@@ -555,12 +685,12 @@ export function createServer(): McpServer {
     'calculate_max_pain',
     'Calculate the Max Pain strike price — the price at which option buyers lose the most money.',
     {
-      symbol: z.string().describe('Symbol, e.g. NIFTY'),
-      expiry: z.string().optional(),
+      symbol: z.string().trim().min(1).max(30).describe('Symbol, e.g. NIFTY'),
+      expiry: z.string().trim().min(1).optional(),
     },
     async ({ symbol, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
-      const lotSize = getLotSize(symbol.toUpperCase());
+      const lotSize = await resolveLotSize(symbol.toUpperCase());
 
       const oiData = chain.rows
         .filter(r => r.CE || r.PE)
@@ -574,7 +704,7 @@ export function createServer(): McpServer {
 
       const lines = [
         `🎯 Max Pain Analysis — ${symbol.toUpperCase()}`,
-        `Spot: ₹${formatNumber(chain.underlyingValue)} | Expiry: ${chain.expiryDates[0]}`,
+        `Spot: ₹${formatNumber(chain.underlyingValue)} | Expiry: ${chain.expiryDate}`,
         '',
         `🎯 Max Pain Strike: ₹${result.maxPainStrike}`,
         `   Distance from Spot: ${formatPercent(((result.maxPainStrike - chain.underlyingValue) / chain.underlyingValue) * 100)}`,
@@ -594,8 +724,8 @@ export function createServer(): McpServer {
     'get_pcr',
     'Calculate Put-Call Ratio (PCR) based on Open Interest, Volume, and OI Change.',
     {
-      symbol: z.string().describe('Symbol'),
-      expiry: z.string().optional(),
+      symbol: z.string().trim().min(1).max(30).describe('Symbol'),
+      expiry: z.string().trim().min(1).optional(),
     },
     async ({ symbol, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -616,7 +746,7 @@ export function createServer(): McpServer {
 
       const lines = [
         `📊 Put-Call Ratio — ${symbol.toUpperCase()}`,
-        `Expiry: ${chain.expiryDates[0]}`,
+        `Expiry: ${chain.expiryDate}`,
         '',
         `  OI PCR:     ${pcr.oiPCR.toFixed(3)}`,
         `  Volume PCR: ${pcr.volumePCR.toFixed(3)}`,
@@ -624,8 +754,8 @@ export function createServer(): McpServer {
         '',
         `  📍 Interpretation: ${pcr.interpretation}`,
         '',
-        `  PCR > 1.0 → Excessive put writing → Contrarian BULLISH`,
-        `  PCR < 0.7 → Excessive call writing → Contrarian BEARISH`,
+        `  OI PCR > 1.2 → heavy put writing → read as BULLISH`,
+        `  OI PCR < 0.8 → heavy call writing → read as BEARISH`,
       ];
 
       return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
@@ -636,9 +766,9 @@ export function createServer(): McpServer {
     'highest_oi_strikes',
     'Find strikes with highest Open Interest — these act as support (Put OI) and resistance (Call OI) levels.',
     {
-      symbol: z.string(),
-      expiry: z.string().optional(),
-      top_n: z.number().optional().describe('Number of top strikes to show (default: 5)'),
+      symbol: z.string().trim().min(1).max(30),
+      expiry: z.string().trim().min(1).optional(),
+      top_n: z.number().int().min(1).max(50).optional().describe('Number of top strikes to show (default: 5)'),
     },
     async ({ symbol, expiry, top_n }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -679,8 +809,8 @@ export function createServer(): McpServer {
     'oi_change_analysis',
     'Analyze Change in Open Interest across strikes to identify emerging support/resistance and market sentiment.',
     {
-      symbol: z.string(),
-      expiry: z.string().optional(),
+      symbol: z.string().trim().min(1).max(30),
+      expiry: z.string().trim().min(1).optional(),
     },
     async ({ symbol, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -700,8 +830,8 @@ export function createServer(): McpServer {
       const lines = [
         `📈 OI Change Analysis — ${symbol.toUpperCase()}`,
         '',
-        `🔴 Highest Call OI Increase (Emerging Resistance): ₹${analysis.highestCallOIChange.strike} (+${formatOI(analysis.highestCallOIChange.change)})`,
-        `🟢 Highest Put OI Increase (Emerging Support): ₹${analysis.highestPutOIChange.strike} (+${formatOI(analysis.highestPutOIChange.change)})`,
+        `🔴 Highest Call OI Increase (Emerging Resistance): ₹${analysis.highestCallOIChange.strike} (${analysis.highestCallOIChange.change > 0 ? '+' : ''}${formatOI(analysis.highestCallOIChange.change)})`,
+        `🟢 Highest Put OI Increase (Emerging Support): ₹${analysis.highestPutOIChange.strike} (${analysis.highestPutOIChange.change > 0 ? '+' : ''}${formatOI(analysis.highestPutOIChange.change)})`,
         '',
         `📊 ${analysis.summary}`,
       ];
@@ -718,8 +848,8 @@ export function createServer(): McpServer {
     'iv_smile',
     'Get the IV Smile — Implied Volatility across different strike prices for a single expiry.',
     {
-      symbol: z.string(),
-      expiry: z.string().optional(),
+      symbol: z.string().trim().min(1).max(30),
+      expiry: z.string().trim().min(1).optional(),
     },
     async ({ symbol, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -759,9 +889,9 @@ export function createServer(): McpServer {
     'expected_move',
     'Calculate the Expected Move — the price range the market expects the underlying to stay within by expiry.',
     {
-      symbol: z.string(),
-      expiry: z.string().optional(),
-      confidence: z.number().optional().describe('Sigma multiplier: 1=68%, 1.645=90%, 1.96=95% (default: 1)'),
+      symbol: z.string().trim().min(1).max(30),
+      expiry: z.string().trim().min(1).optional(),
+      confidence: z.number().positive().max(5).optional().describe('Sigma multiplier: 1=68%, 1.645=90%, 1.96=95% (default: 1)'),
     },
     async ({ symbol, expiry: expiryInput, confidence }) => {
       const chain = await getChain(symbol.toUpperCase(), expiryInput);
@@ -771,16 +901,19 @@ export function createServer(): McpServer {
       const atmRow = chain.rows.reduce((closest, r) =>
         Math.abs(r.strikePrice - spot) < Math.abs(closest.strikePrice - spot) ? r : closest
       );
-      const atmIV = ((atmRow.CE?.impliedVolatility ?? 0) + (atmRow.PE?.impliedVolatility ?? 0)) / 2 / 100; // convert % to decimal
-      const dte = daysToExpiry(chain.expiryDates[0] ?? new Date().toISOString());
+      const atmIV = atmIvPercent(atmRow) / 100; // convert % to decimal
+      if (!(atmIV > 0)) {
+        return fail(`No implied volatility is quoted at the ${symbol.toUpperCase()} ATM strike ${atmRow.strikePrice} for ${chain.expiryDate}; cannot size the expected move.`);
+      }
+      const dte = daysToExpiry(chain.expiryDate);
+      // On expiry day use the rest of the session (~a quarter day) rather than zero.
+      const move = expectedMove(spot, atmIV, Math.max(dte, 0.25), confidence ?? 1);
 
-      const move = expectedMove(spot, atmIV, dte, confidence ?? 1);
-
-      const confLabel = confidence === 1.96 ? '95%' : confidence === 1.645 ? '90%' : '68%';
+      const confLabel = `${sigmaCoverage(confidence ?? 1).toFixed(1)}%`;
 
       const lines = [
         `📏 Expected Move — ${symbol.toUpperCase()}`,
-        `Spot: ₹${formatNumber(spot)} | ATM IV: ${(atmIV * 100).toFixed(1)}% | DTE: ${dte}`,
+        `Spot: ₹${formatNumber(spot)} | ATM IV: ${(atmIV * 100).toFixed(1)}% | Expiry: ${chain.expiryDate} (${dte} day${dte === 1 ? '' : 's'})`,
         '',
         `At ${confidence ?? 1}σ (${confLabel} probability):`,
         `  📈 Upper Range: ₹${formatNumber(move.upper)}`,
@@ -807,7 +940,7 @@ export function createServer(): McpServer {
         try {
           const chain = await getChain(idx);
           const spot = chain.underlyingValue;
-          const lotSize = getLotSize(idx);
+          const lotSize = await resolveLotSize(idx);
 
           // ATM data
           const atmRow = chain.rows.reduce((closest, r) =>
@@ -853,7 +986,7 @@ export function createServer(): McpServer {
     'lot_size',
     'Get the F&O lot size (number of shares per contract) for any NSE stock or index. Essential for calculating strategy costs, margin, and position sizing. Returns the current lot size as defined by NSE.',
     {
-      symbol: z.string().describe('NSE F&O symbol, e.g. NIFTY (65), BANKNIFTY (30), RELIANCE, TATASTEEL'),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O symbol, e.g. NIFTY (65), BANKNIFTY (30), RELIANCE, TATASTEEL'),
     },
     async ({ symbol }) => {
       const sym = symbol.toUpperCase();
@@ -878,7 +1011,7 @@ export function createServer(): McpServer {
     'next_expiry',
     'Get the next upcoming F&O expiry date for an Indian stock or index. Weekly expiries exist only for NIFTY (Tuesday) and SENSEX (Thursday); all other contracts are monthly (NSE: last Tuesday, BSE: last Thursday), moved to the previous trading day on holidays. Use to determine time-to-expiry for Greeks calculations or strategy timing.',
     {
-      symbol: z.string().describe('NSE F&O symbol, e.g. NIFTY, BANKNIFTY, RELIANCE'),
+      symbol: z.string().trim().min(1).max(30).describe('NSE F&O symbol, e.g. NIFTY, BANKNIFTY, RELIANCE'),
       weekly: z.boolean().optional().describe('If true, get the weekly expiry (NIFTY and SENSEX only)'),
     },
     async ({ symbol, weekly }) => {
@@ -906,7 +1039,7 @@ export function createServer(): McpServer {
     'get_price_history',
     'Get daily OHLCV price history for an NSE index (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50, INDIAVIX) or any NSE-listed stock, from the official NSE end-of-day archives (bhavcopy). Use for trend context, support/resistance, recent range, or to feed volatility analysis. Works after hours and from networks where the live NSE API is blocked.',
     {
-      symbol: z.string().describe('Index (NIFTY, BANKNIFTY, INDIAVIX …) or NSE equity symbol (RELIANCE, TCS …)'),
+      symbol: z.string().trim().min(1).max(30).describe('Index (NIFTY, BANKNIFTY, INDIAVIX …) or NSE equity symbol (RELIANCE, TCS …)'),
       days: z.number().int().min(1).max(250).optional().describe('Number of trading sessions to return (default 20, max 250)'),
     },
     async ({ symbol, days }) => {
@@ -936,7 +1069,7 @@ export function createServer(): McpServer {
     'historical_volatility',
     'Compare implied volatility with realised (historical) volatility for an Indian index or F&O stock — the key test for whether options are cheap or expensive. Returns close-to-close HV (10/20/60-day), Parkinson HV, where current HV sits in its 1-year range, current ATM IV, the IV/HV ratio with interpretation, and India VIX for indices. Use before choosing between premium-selling and premium-buying strategies.',
     {
-      symbol: z.string().describe('NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY or an F&O stock like RELIANCE'),
+      symbol: z.string().trim().min(1).max(30).describe('NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY or an F&O stock like RELIANCE'),
       window: z.number().int().min(5).max(120).optional().describe('Main HV look-back in trading days (default 20)'),
     },
     async ({ symbol, window }) => {
@@ -1003,19 +1136,19 @@ export function createServer(): McpServer {
     'estimate_margin',
     'Estimate the margin required for an options strategy (SPAN + Exposure margin).',
     {
-      symbol: z.string(),
+      symbol: z.string().trim().min(1).max(30),
       legs: z.array(z.object({
         type: z.enum(['CE', 'PE']),
-        strike: z.number(),
-        premium: z.number(),
-        qty: z.number().default(1),
+        strike: z.number().positive(),
+        premium: z.number().min(0),
+        qty: z.number().int().positive().max(1000).default(1),
         action: z.enum(['BUY', 'SELL']),
-      })),
+      })).min(1).max(20),
     },
     async ({ symbol, legs }) => {
       const chain = await getChain(symbol.toUpperCase());
       const spot = chain.underlyingValue;
-      const lotSize = getLotSize(symbol.toUpperCase());
+      const lotSize = await resolveLotSize(symbol.toUpperCase());
 
       const margin = estimateMargin(legs, spot, lotSize);
 
@@ -1040,10 +1173,10 @@ export function createServer(): McpServer {
     'probability_of_profit',
     'Calculate the Probability of Profit (POP) for an options strategy using log-normal distribution.',
     {
-      breakevens: z.array(z.number()).describe('Breakeven price(s) of the strategy'),
+      breakevens: z.array(z.number().positive()).min(1).max(10).describe('Breakeven price(s) of the strategy'),
       spot_price: z.number(),
-      iv: z.number().describe('IV as percentage'),
-      days_to_expiry: z.number(),
+      iv: z.number().positive().max(500).describe('IV as percentage'),
+      days_to_expiry: z.number().min(0).max(3650),
       strategy_type: z.enum(['CREDIT', 'DEBIT']),
     },
     async ({ breakevens, spot_price, iv, days_to_expiry, strategy_type }) => {
@@ -1059,21 +1192,24 @@ export function createServer(): McpServer {
     'position_sizing',
     'Calculate optimal position size based on capital and risk tolerance.',
     {
-      capital: z.number().describe('Total trading capital in ₹'),
-      risk_percent: z.number().describe('Max % of capital to risk per trade (e.g. 2)'),
-      max_loss_per_lot: z.number().describe('Maximum loss per lot for the strategy in ₹'),
-      lot_size: z.number().describe('Lot size of the instrument'),
+      capital: z.number().positive().describe('Total trading capital in ₹'),
+      risk_percent: z.number().positive().max(100).describe('Max % of capital to risk per trade (e.g. 2)'),
+      max_loss_per_lot: z.number().positive().describe('Maximum loss per lot for the strategy in ₹'),
+      lot_size: z.number().int().positive().describe('Lot size of the instrument'),
     },
     async ({ capital, risk_percent, max_loss_per_lot, lot_size }) => {
-      const result = optimalPositionSize(capital, risk_percent, max_loss_per_lot, lot_size);
+      // max_loss_per_lot is rupees per lot; the engine works per share.
+      const result = optimalPositionSize(capital, risk_percent, max_loss_per_lot / lot_size, lot_size);
 
       const lines = [
         `📐 Position Sizing (${risk_percent}% risk rule)`,
         `  Capital: ${formatCurrency(capital)}`,
         `  Max Risk: ${formatCurrency(capital * risk_percent / 100)}`,
-        `  Max Loss/Lot: ${formatCurrency(max_loss_per_lot * lot_size)}`,
+        `  Max Loss/Lot: ${formatCurrency(max_loss_per_lot)} (lot of ${lot_size})`,
         '',
-        `  ✅ Recommended: ${result.lots} lot(s)`,
+        result.lots > 0
+          ? `  ✅ Recommended: ${result.lots} lot(s)`
+          : `  ⛔ 0 lots: one lot risks ${formatCurrency(max_loss_per_lot)}, more than the ${formatCurrency(capital * risk_percent / 100)} risk budget.`,
         `  Total Risk: ${formatCurrency(result.totalRisk)} (${result.capitalUsedPercent.toFixed(1)}% of capital)`,
       ];
 
@@ -1089,9 +1225,9 @@ export function createServer(): McpServer {
     'scan_high_oi',
     'Find strikes with the highest Open Interest buildup — indicates significant institutional positioning.',
     {
-      symbol: z.string(),
-      expiry: z.string().optional(),
-      min_oi: z.number().optional().describe('Minimum OI threshold'),
+      symbol: z.string().trim().min(1).max(30),
+      expiry: z.string().trim().min(1).optional(),
+      min_oi: z.number().min(0).optional().describe('Minimum OI threshold'),
     },
     async ({ symbol, expiry, min_oi }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
@@ -1125,38 +1261,38 @@ export function createServer(): McpServer {
     'unusual_activity',
     'Detect unusual options activity — strikes with abnormally high volume relative to open interest.',
     {
-      symbol: z.string(),
-      expiry: z.string().optional(),
-      threshold: z.number().optional().describe('Volume/OI ratio threshold (default: 0.5)'),
+      symbol: z.string().trim().min(1).max(30),
+      expiry: z.string().trim().min(1).optional(),
+      threshold: z.number().positive().optional().describe('Volume/OI ratio threshold (default: 0.5)'),
     },
     async ({ symbol, expiry, threshold: thresh }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
       const threshold = thresh ?? 0.5;
 
-      const unusual: string[] = [];
+      const unusual: { ratio: number; line: string }[] = [];
 
       for (const row of chain.rows) {
         if (row.CE && row.CE.openInterest > 0) {
           const ratio = row.CE.totalTradedVolume / row.CE.openInterest;
           if (ratio > threshold) {
-            unusual.push(`🟡 CE ${row.strikePrice}: Vol/OI = ${ratio.toFixed(2)} (Vol: ${formatOI(row.CE.totalTradedVolume)}, OI: ${formatOI(row.CE.openInterest)})`);
+            unusual.push({ ratio, line: `🟡 CE ${row.strikePrice}: Vol/OI = ${ratio.toFixed(2)} (Vol: ${formatOI(row.CE.totalTradedVolume)}, OI: ${formatOI(row.CE.openInterest)})` });
           }
         }
         if (row.PE && row.PE.openInterest > 0) {
           const ratio = row.PE.totalTradedVolume / row.PE.openInterest;
           if (ratio > threshold) {
-            unusual.push(`🟡 PE ${row.strikePrice}: Vol/OI = ${ratio.toFixed(2)} (Vol: ${formatOI(row.PE.totalTradedVolume)}, OI: ${formatOI(row.PE.openInterest)})`);
+            unusual.push({ ratio, line: `🟡 PE ${row.strikePrice}: Vol/OI = ${ratio.toFixed(2)} (Vol: ${formatOI(row.PE.totalTradedVolume)}, OI: ${formatOI(row.PE.openInterest)})` });
           }
         }
       }
 
-      unusual.sort().reverse();
+      unusual.sort((a, b) => b.ratio - a.ratio);
 
       const lines = [
         `⚡ Unusual Activity Scanner — ${symbol.toUpperCase()} (threshold: ${threshold})`,
         '',
         unusual.length > 0
-          ? unusual.slice(0, 20).join('\n')
+          ? unusual.slice(0, 20).map((u) => u.line).join('\n')
           : 'No unusual activity detected at current threshold.',
       ];
 
@@ -1176,6 +1312,7 @@ export function createServer(): McpServer {
       return {
         contents: [{
           uri: 'market://status',
+          mimeType: 'application/json',
           text: JSON.stringify({ ...status, timestamp: new Date().toISOString() }),
         }],
       };
@@ -1190,7 +1327,7 @@ export function createServer(): McpServer {
     'strategy_advisor',
     'Get a personalized options strategy recommendation based on market data and your outlook.',
     {
-      symbol: z.string().describe('Symbol to analyze'),
+      symbol: z.string().trim().min(1).max(30).describe('Symbol to analyze'),
       outlook: z.enum(['bullish', 'bearish', 'neutral', 'volatile']).describe('Your market view'),
       capital: z.string().optional().describe('Available capital in ₹'),
     },
@@ -1222,7 +1359,7 @@ export function createServer(): McpServer {
     'market_analysis',
     'Get a comprehensive market analysis for an Indian F&O symbol.',
     {
-      symbol: z.string().describe('Symbol to analyze'),
+      symbol: z.string().trim().min(1).max(30).describe('Symbol to analyze'),
     },
     ({ symbol }) => ({
       messages: [{
@@ -1234,7 +1371,7 @@ export function createServer(): McpServer {
             '',
             'Please analyze:',
             '1. Current spot price and market status (market_overview)',
-            '2. Option chain with Greeks (get_option_chain)',
+            '2. Option chain with OI and IV (get_option_chain)',
             '3. Support and resistance from OI (highest_oi_strikes)',
             '4. Put-Call Ratio sentiment (get_pcr)',
             '5. Max Pain level (calculate_max_pain)',

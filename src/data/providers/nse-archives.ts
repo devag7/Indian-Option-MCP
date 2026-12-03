@@ -259,6 +259,13 @@ export class NseArchives {
    * tried once; a past trading day is retried with back-off before it is
    * treated as missing.
    */
+  /**
+   * Download an archive file. Returns null when NSE says it does not exist
+   * (404, or its HTML error page). A past-day file that stays blocked or
+   * throttled (403/429/5xx after retries) throws instead, so the outage is not
+   * cached as "no file" and the next call tries again. Today's file returns
+   * null: NSE answers 403 until it is published.
+   */
   private async download(url: string, isToday: boolean, persist = true): Promise<Buffer | null> {
     const cached = this.readDisk(url);
     if (cached) return cached;
@@ -274,7 +281,10 @@ export class NseArchives {
       }
       if (attempt < attempts) await new Promise((r) => setTimeout(r, this.retryDelayMs * attempt));
     }
-    if (!res?.ok) return null;
+    if (!res?.ok) {
+      if (!isToday) throw new Error(`NSE archives HTTP ${res?.status ?? 'error'} for ${url} after ${attempts} attempt(s)`);
+      return null;
+    }
     const buf = Buffer.from(await res.arrayBuffer());
     // NSE serves an HTML error page with 200 for some missing files.
     if (buf.subarray(0, 64).toString('utf8').trimStart().startsWith('<')) return null;
@@ -374,7 +384,7 @@ export class NseArchives {
   async latestParticipantOI(count = 2, from: Date = new Date()): Promise<ParticipantOI[]> {
     const out: ParticipantOI[] = [];
     for (const day of NseArchives.recentTradingDays(MAX_LOOKBACK_DAYS + count, from)) {
-      const file = await this.getParticipantOI(day);
+      const file = await this.getParticipantOI(day).catch(() => null);
       if (file?.rows.length) out.push(file);
       if (out.length >= count) break;
     }
@@ -397,11 +407,16 @@ export class NseArchives {
 
   /** The most recent F&O bhavcopy that has been published. */
   async latestFoBhavcopy(from: Date = new Date()): Promise<FoBhavcopy> {
+    let lastError: unknown;
     for (const day of NseArchives.recentTradingDays(MAX_LOOKBACK_DAYS, from)) {
-      const bhav = await this.getFoBhavcopy(day);
+      // A throttled day is skipped for this call only; it is not cached.
+      const bhav = await this.getFoBhavcopy(day).catch((err) => { lastError = err; return null; });
       if (bhav?.rows.length) return bhav;
     }
-    throw new Error('no F&O bhavcopy found in NSE archives for the last few trading days');
+    throw new Error(
+      'no F&O bhavcopy found in NSE archives for the last few trading days' +
+        (lastError instanceof Error ? ` (last error: ${lastError.message})` : ''),
+    );
   }
 
   /**
@@ -433,7 +448,8 @@ export class NseArchives {
       const batch = calendar.slice(i, i + MAX_PARALLEL);
       const results = await Promise.all(
         batch.map(async (day) => {
-          const file = indexName ? await this.getIndexCloses(day) : await this.getEquityBhavcopy(day);
+          // A blocked or throttled day counts as a gap (and is retried next call).
+          const file = await (indexName ? this.getIndexCloses(day) : this.getEquityBhavcopy(day)).catch(() => null);
           return { day, file, bar: file?.get(indexName ?? sym) };
         }),
       );
@@ -475,7 +491,7 @@ export class NseArchives {
     const today = bhav.date;
     // Prefer the nearest live contract: later series can carry a revised lot.
     const row = bhav.rows
-      .filter((r) => r.symbol === sym && r.lotSize > 0 && r.expiry >= today)
+      .filter((r) => r.symbol === sym && r.lotSize > 0 && r.expiry > today)
       .sort((a, b) => a.expiry.localeCompare(b.expiry))[0];
     return row ? { lotSize: row.lotSize, asOf: bhav.date } : undefined;
   }

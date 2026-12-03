@@ -46,7 +46,7 @@ export interface PayoffResult {
   maxLoss: number;
   /** Breakeven prices where P&L = 0 */
   breakevens: number[];
-  /** Risk/reward ratio (|maxProfit / maxLoss|, Infinity if risk is zero) */
+  /** Reward/risk ratio |maxProfit / maxLoss|: Infinity if risk is zero or profit unlimited, 0 if loss is unlimited. */
   riskRewardRatio: number;
 }
 
@@ -176,23 +176,28 @@ export function calculatePayoffAtExpiry(
 
   const breakevens = findBreakevens(data);
 
-  // Check for unlimited profit/loss at extremes
-  // If P&L at max > P&L at (max - step), it's increasing → potentially unlimited
-  const lastTwo = data.slice(-2);
-  const isUnlimitedProfit =
-    lastTwo.length === 2 && lastTwo[1].pnl > lastTwo[0].pnl && maxPnl === lastTwo[1].pnl;
-
-  const firstTwo = data.slice(0, 2);
-  const isUnlimitedLoss =
-    firstTwo.length === 2 && firstTwo[0].pnl < firstTwo[1].pnl && minPnl === firstTwo[0].pnl;
-
-  const effectiveMaxProfit = isUnlimitedProfit ? Infinity : maxPnl;
-  const effectiveMaxLoss = isUnlimitedLoss ? -Infinity : minPnl;
+  // Extremes of a piecewise-linear expiry payoff sit at a kink (a strike),
+  // at S = 0, or at S → ∞. Beyond the highest strike only calls move, so the
+  // net call quantity decides whether profit or loss is unlimited. Checking the
+  // grid edges instead mislabelled capped spreads as "Unlimited" on float noise.
+  const pnlAt = (s: number) => legs.reduce((sum, leg) => sum + legPayoffAtExpiry(leg, s, lotSize), 0);
+  for (const s of [0, ...legs.map((l) => l.strike)]) {
+    const p = pnlAt(s);
+    maxPnl = Math.max(maxPnl, p);
+    minPnl = Math.min(minPnl, p);
+  }
+  const upsideSlope = legs.reduce(
+    (sum, leg) => sum + (leg.type === 'CE' ? (leg.action === 'BUY' ? 1 : -1) * leg.qty * lotSize : 0),
+    0,
+  );
+  const EPS = 1e-9;
+  const effectiveMaxProfit = upsideSlope > EPS ? Infinity : maxPnl;
+  const effectiveMaxLoss = upsideSlope < -EPS ? -Infinity : minPnl;
 
   const riskRewardRatio =
-    effectiveMaxLoss === 0
-      ? Infinity
-      : effectiveMaxProfit === Infinity || effectiveMaxLoss === -Infinity
+    effectiveMaxLoss === -Infinity
+      ? 0
+      : effectiveMaxLoss >= 0 || effectiveMaxProfit === Infinity
         ? Infinity
         : Math.abs(effectiveMaxProfit / effectiveMaxLoss);
 

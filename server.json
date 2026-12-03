@@ -7,15 +7,44 @@
     "url": "https://github.com/devag7/Indian-Option-MCP",
     "source": "github"
   },
-  "version": "1.3.0",
+  "version": "1.3.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "indian-option-mcp",
-      "version": "1.3.0",
+      "version": "1.3.1",
       "transport": {
         "type": "stdio"
-      }
+      },
+      "environmentVariables": [
+        {
+          "name": "DATA_PROVIDER",
+          "description": "Market data source: nse (free, default) or zerodha (needs Kite credentials)",
+          "isRequired": false,
+          "default": "nse",
+          "choices": [
+            "nse",
+            "zerodha"
+          ]
+        },
+        {
+          "name": "KITE_API_KEY",
+          "description": "Zerodha Kite Connect API key (only with DATA_PROVIDER=zerodha)",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "KITE_ACCESS_TOKEN",
+          "description": "Zerodha Kite access token, refreshed daily (only with DATA_PROVIDER=zerodha)",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "INDIAN_OPTION_MCP_CACHE_DIR",
+          "description": "Folder for cached NSE archive files; 'off' disables the disk cache",
+          "isRequired": false
+        }
+      ]
     }
   ]
 }

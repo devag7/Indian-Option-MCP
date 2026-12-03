@@ -16,7 +16,7 @@ import { NseArchives, nseArchives } from './providers/nse-archives.js';
 import { atmIvsFromBhavcopy, type AtmIv } from '../engine/atm-iv.js';
 import { todayIST, toDateKey } from './constants/expiry-calendar.js';
 
-/** One session's ATM IVs; `missing` = no bhavcopy that day (holiday). */
+/** One session's ATM IVs; `missing` = NSE has no bhavcopy for that day (kept in memory only). */
 interface DayFile {
   date: string;
   missing?: boolean;
@@ -34,7 +34,7 @@ export interface IvSeries {
   /** Sessions asked for, and sessions whose file is now known (with or without this symbol). */
   sessionsWanted: number;
   sessionsLoaded: number;
-  /** True when the time budget ran out before every session was loaded. */
+  /** True when the time budget ran out or some sessions failed to download; a later call continues. */
   partial: boolean;
 }
 
@@ -58,7 +58,10 @@ export class IvHistory {
   private readDisk(day: string): DayFile | null {
     if (!this.dir) return null;
     try {
-      return JSON.parse(readFileSync(join(this.dir, `${day}.json`), 'utf8')) as DayFile;
+      const file = JSON.parse(readFileSync(join(this.dir, `${day}.json`), 'utf8')) as DayFile;
+      // Older versions wrote "missing" for days that were only blocked or
+      // throttled. The calendar already skips holidays, so re-check those.
+      return file.missing ? null : file;
     } catch {
       return null;
     }
@@ -88,9 +91,10 @@ export class IvHistory {
       const bhav = await this.archives.fetchFoBhavcopyTransient(day);
       if (!bhav?.rows.length) {
         if (isToday) return null;
+        // NSE answered "no such file" (404 / error page). Remember it for this
+        // process only; a download that failed outright throws instead.
         const missing: DayFile = { date: day, missing: true, iv: {} };
         this.days.set(day, missing);
-        this.writeDisk(missing);
         return missing;
       }
       const file: DayFile = { date: day, iv: atmIvsFromBhavcopy(bhav) };
@@ -114,6 +118,7 @@ export class IvHistory {
     const files: DayFile[] = [];
     let loaded = 0;
     let partial = false;
+    let failed = 0;
     for (let i = 0; i < calendar.length; i += PARALLEL) {
       if (Date.now() > deadline) {
         partial = calendar.slice(i).some((d) => !this.days.has(d) && !this.readDisk(d));
@@ -127,7 +132,12 @@ export class IvHistory {
         }
       }
       const batch = await Promise.all(
-        calendar.slice(i, i + PARALLEL).map((d) => this.loadDay(d).catch(() => null)),
+        calendar.slice(i, i + PARALLEL).map((d) =>
+          this.loadDay(d).catch(() => {
+            failed++; // blocked or throttled: not cached, retried on the next call
+            return null;
+          }),
+        ),
       );
       for (const f of batch) if (f) { files.push(f); loaded++; }
     }
@@ -136,7 +146,7 @@ export class IvHistory {
       .map((f) => ({ date: f.date, ...f.iv[sym]! }))
       .sort((a, b) => a.date.localeCompare(b.date))
       .slice(-sessions);
-    return { symbol: sym, points, sessionsWanted: sessions, sessionsLoaded: Math.min(loaded, sessions), partial };
+    return { symbol: sym, points, sessionsWanted: sessions, sessionsLoaded: Math.min(loaded, sessions), partial: partial || failed > 0 };
   }
 }
 

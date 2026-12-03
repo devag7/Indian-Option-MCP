@@ -87,7 +87,7 @@ export function buildEodOptionChain(bhav: FoBhavcopy, symbol: string, expiry?: s
   );
   if (!options.length) throw new Error(`${sym} has no options in the ${bhav.date} F&O bhavcopy`);
 
-  const expiryDates = [...new Set(options.map((r) => r.expiry))].filter((e) => e >= bhav.date).sort();
+  const expiryDates = [...new Set(options.map((r) => r.expiry))].filter((e) => e > bhav.date).sort(); // expiring that day = already settled
   const target = expiry ?? expiryDates[0];
   if (!target || !expiryDates.includes(target)) {
     throw new Error(`expiry ${expiry} not found for ${sym}; available: ${expiryDates.slice(0, 8).join(', ')}`);

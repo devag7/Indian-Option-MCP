@@ -172,8 +172,12 @@ export function calculateIV(
   }
 
   // Check if the market price is below intrinsic value (arbitrage / bad data)
+  // European no-arbitrage floor: S·e^(−qT) − K·e^(−rT) for calls, the reverse
+  // for puts. The undiscounted K − S rejected valid deep ITM puts.
   const intrinsic =
-    type === 'CE' ? Math.max(S - K, 0) : Math.max(K - S, 0);
+    type === 'CE'
+      ? Math.max(S * Math.exp(-q * T) - K * Math.exp(-r * T), 0)
+      : Math.max(K * Math.exp(-r * T) - S * Math.exp(-q * T), 0);
   // Allow a small tolerance for bid-ask around intrinsic
   if (marketPrice < intrinsic - TOLERANCE * 100) {
     return null;

@@ -159,9 +159,13 @@ function detectSpreadType(legs: MarginLeg[]): { isSpread: boolean; type: string 
         return { isSpread: true, type: 'Iron Spread' };
       }
     }
-    // 3-leg butterfly
+    // 3-leg butterfly: at least one bought leg must cover the sold ones.
     if (legs.length === 3) {
-      return { isSpread: true, type: 'Butterfly' };
+      const bought = legs.filter(l => l.action === 'BUY').reduce((a, l) => a + l.qty, 0);
+      const sold = legs.filter(l => l.action === 'SELL').reduce((a, l) => a + l.qty, 0);
+      if (bought > 0 && bought >= sold && legs.every(l => l.type === legs[0]!.type)) {
+        return { isSpread: true, type: 'Butterfly' };
+      }
     }
     return { isSpread: false, type: '' };
   }

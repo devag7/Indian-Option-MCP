@@ -11,7 +11,7 @@ import { ZerodhaProvider } from './providers/zerodha.provider.js';
 
 /**
  * Minimal config shape expected by the factory.
- * In a real project this would be imported from `../config.js`.
+ *
  */
 interface ProviderConfig {
   dataProvider?: 'nse' | 'zerodha';
