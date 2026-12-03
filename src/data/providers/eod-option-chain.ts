@@ -130,6 +130,9 @@ export function buildEodOptionChain(bhav: FoBhavcopy, symbol: string, expiry?: s
     totalCEVolume,
     totalPEVolume,
     source: 'eod',
+    ivUnderlying: ivSpot,
+    forward: ivSpot * Math.exp(RISK_FREE_RATE * t),
+    ivBasis: ivSpot !== spot ? 'forward' : 'spot',
     dataNote:
       `End-of-day data for the ${bhav.date} session from the official NSE F&O bhavcopy ` +
       '(live NSE API unavailable from this network). Prices are NSE closing prices; IV is computed from them' +

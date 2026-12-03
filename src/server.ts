@@ -4,6 +4,7 @@
  * resources, and prompts for the Indian Options analytics platform.
  */
 
+import { applyForwardIV } from './engine/forward.js';
 import { DEFAULT_RISK_FREE_RATE, DEFAULT_RATE_PCT } from './utils/rate.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -105,7 +106,7 @@ function sigmaCoverage(k: number): number {
 }
 
 /** Server version; keep in step with package.json and server.json. */
-export const SERVER_VERSION = '1.3.2';
+export const SERVER_VERSION = '1.4.0';
 
 export function createServer(): McpServer {
   const server = withToolMetadata(new McpServer(
@@ -114,7 +115,8 @@ export function createServer(): McpServer {
       instructions:
         'Indian NSE F&O options analytics. Market data comes from NSE: live when NSE allows the connection, ' +
         'otherwise the previous session from the official end-of-day archives (tool output says which). ' +
-        'Strikes and premiums are in rupees; OI and volume in contracts (lots). Calculators use Black-Scholes ' +
+        'Strikes and premiums are in rupees; OI and volume in contracts (lots). Option-chain IVs are solved against the ' +
+        'options-implied forward (put-call parity), so call and put IVs agree. Calculators use Black-Scholes ' +
         `with r = ${DEFAULT_RATE_PCT}% unless a rate is given (set RISK_FREE_RATE to change the default). ` + 'Results are analytics, not investment advice, and no tool places orders.',
     },
   ));
@@ -132,7 +134,9 @@ export function createServer(): McpServer {
     await assertFnOSymbol(symbol);
     await ensureProvider();
     const key = `${symbol}:${expiry || 'nearest'}`;
-    const chain = await chainCache.getOrFetch(key, () => provider.getOptionChain(symbol, expiry));
+    const chain = await chainCache.getOrFetch(key, () =>
+      provider.getOptionChain(symbol, expiry).then((c) => applyForwardIV(c, DEFAULT_RISK_FREE_RATE)),
+    );
     if (!chain.rows.length) {
       chainCache.delete(key);
       throw new Error(
@@ -203,6 +207,9 @@ export function createServer(): McpServer {
         `📅 Expiry: ${filteredData[0]?.expiryDate || expiry || 'nearest'}`,
         `⏰ Last Updated: ${chain.timestamp}`,
         ...(chain.dataNote ? [`ℹ️ ${chain.dataNote}`] : []),
+        ...(chain.ivBasis === 'forward' && chain.forward
+          ? [`📐 Options-implied forward: ₹${formatNumber(chain.forward)} (put-call parity). IV% is solved against it, so call and put IVs agree.`]
+          : []),
         '',
         'OI, change in OI and volume are in contracts (lots).',
         '',
@@ -434,10 +441,12 @@ export function createServer(): McpServer {
         }
         const now = Date.now();
         const ivOf = (q: { impliedVolatility: number; lastPrice: number }, exp: string) =>
-          q.impliedVolatility > 0 ? q.impliedVolatility / 100 : calculateIV(q.lastPrice, spot, short.strike, yearsUntil(exp, now), DEFAULT_RISK_FREE_RATE, short.type) ?? 0.15;
+          q.impliedVolatility > 0
+            ? q.impliedVolatility / 100
+            : calculateIV(q.lastPrice, (exp === nearExpiry ? chain : far).ivUnderlying ?? spot, short.strike, yearsUntil(exp, now), DEFAULT_RISK_FREE_RATE, short.type) ?? 0.15;
         const rep = analyzePosition([
-          { type: short.type, strike: short.strike, expiry: nearExpiry, action: 'SELL', units: lotSize, entryPrice: nearRow.lastPrice, currentPrice: nearRow.lastPrice, iv: ivOf(nearRow, nearExpiry) },
-          { type: long.type, strike: long.strike, expiry: farExpiry, action: 'BUY', units: lotSize, entryPrice: farRow.lastPrice, currentPrice: farRow.lastPrice, iv: ivOf(farRow, farExpiry) },
+          { type: short.type, strike: short.strike, expiry: nearExpiry, action: 'SELL', units: lotSize, entryPrice: nearRow.lastPrice, currentPrice: nearRow.lastPrice, iv: ivOf(nearRow, nearExpiry), underlyingRatio: chain.ivUnderlying ? chain.ivUnderlying / spot : undefined },
+          { type: long.type, strike: long.strike, expiry: farExpiry, action: 'BUY', units: lotSize, entryPrice: farRow.lastPrice, currentPrice: farRow.lastPrice, iv: ivOf(farRow, farExpiry), underlyingRatio: far.ivUnderlying ? far.ivUnderlying / spot : undefined },
         ], spot, now);
         const debit = farRow.lastPrice - nearRow.lastPrice;
         const lines = [

@@ -50,6 +50,15 @@ export interface OptionChainData {
   source?: 'live' | 'eod';
   /** Human-readable caveat to show alongside the data. */
   dataNote?: string;
+  /**
+   * Underlying level the option IVs were solved against: the put-call-parity
+   * level (forward discounted to today) when `ivBasis` is 'forward'.
+   */
+  ivUnderlying?: number;
+  /** Options-implied forward for this expiry (parity level × e^(rT)). */
+  forward?: number;
+  /** What the IVs are measured against. */
+  ivBasis?: 'forward' | 'spot';
 }
 
 export interface QuoteData {

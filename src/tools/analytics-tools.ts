@@ -233,6 +233,7 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
       };
 
       const priced: PositionLeg[] = [];
+      let futFromForward = false;
       for (const [i, l] of legs.entries()) {
         const label = `Leg ${i + 1}`;
         if (l.type === 'FUT') {
@@ -242,8 +243,14 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
           const month = l.expiry ? expiryDateKey(l.expiry).slice(0, 7) : undefined;
           const expiry = month ? futs.find((e) => e.startsWith(month)) : futs[0];
           if (!expiry) throw new Error(`${label}: no ${sym} future for ${l.expiry}; available: ${futs.join(', ')}`);
-          const fair = spot * Math.exp(R * yearsUntil(expiry, now));
-          priced.push({ type: 'FUT', strike: 0, expiry, action: l.action, units: l.lots * lotSize, entryPrice: l.entry_price, currentPrice: fair, iv: 0 });
+          // Monthly futures expire with that month's options: mark at their options-implied
+          // forward when the chain has one (within ~0.05 % of the futures price in tests),
+          // else at spot × e^(rT).
+          const optChain = await chainFor(expiry).catch(() => undefined);
+          const ratio = optChain?.expiryDate === expiry && optChain.ivUnderlying ? optChain.ivUnderlying / spot : undefined;
+          const fair = (ratio ? spot * ratio : spot) * Math.exp(R * yearsUntil(expiry, now));
+          if (ratio) futFromForward = true;
+          priced.push({ type: 'FUT', strike: 0, expiry, action: l.action, units: l.lots * lotSize, entryPrice: l.entry_price, currentPrice: fair, iv: 0, underlyingRatio: ratio });
           continue;
         }
         if (l.strike === undefined) throw new Error(`${label}: options need a strike`);
@@ -257,7 +264,7 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
         const mid = q.bidPrice > 0 && q.askPrice > 0 ? (q.bidPrice + q.askPrice) / 2 : 0;
         const price = q.lastPrice > 0 ? q.lastPrice : mid;
         const t = yearsUntil(chain.expiryDate, now);
-        let iv = q.impliedVolatility > 0 ? q.impliedVolatility / 100 : price > 0 ? calculateIV(price, spot, l.strike, t, R, l.type) : null;
+        let iv = q.impliedVolatility > 0 ? q.impliedVolatility / 100 : price > 0 ? calculateIV(price, chain.ivUnderlying ?? spot, l.strike, t, R, l.type) : null;
         let ivAssumed = false;
         if (!iv) {
           const atm = atmIvFromQuotes(
@@ -269,7 +276,7 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
           notes.push(`${label} (${l.type} ${l.strike}): IV could not be solved from its price; used ${(iv * 100).toFixed(1)}% (${atm ? 'ATM IV' : 'default'}) for Greeks and scenarios.`);
         }
         if (price <= 0) notes.push(`${label} (${l.type} ${l.strike}): no traded price; marked at 0.`);
-        priced.push({ type: l.type, strike: l.strike, expiry: chain.expiryDate, action: l.action, units: l.lots * lotSize, entryPrice: l.entry_price, currentPrice: price, iv, ivAssumed });
+        priced.push({ type: l.type, strike: l.strike, expiry: chain.expiryDate, action: l.action, units: l.lots * lotSize, entryPrice: l.entry_price, currentPrice: price, iv, ivAssumed, underlyingRatio: chain.ivUnderlying ? chain.ivUnderlying / spot : undefined });
       }
 
       const rep = analyzePosition(priced, spot, now, R);
@@ -298,7 +305,7 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
         `  Max profit: ${rep.maxProfit === null ? 'unlimited (still rising beyond ±30%)' : formatCurrency(rep.maxProfit)} | Max loss: ${rep.maxLoss === null ? 'unlimited (still falling beyond ±30%)' : formatCurrency(rep.maxLoss)}`,
       ];
       if (priced.some((l) => l.type === 'FUT')) {
-        notes.push('Futures legs are marked at fair value (spot × e^(rT), r = 7%), not a live futures quote.');
+        notes.push(`Futures legs are marked at fair value (${futFromForward ? 'the forward implied by the same-expiry options' : 'spot × e^(rT)'}, r = ${(R * 100).toFixed(2).replace(/\.?0+$/, '')}%), not a live futures quote.`);
       }
       if (notes.length) lines.push('', ...notes.map((n) => `Note: ${n}`));
       lines.push('Scenario P&L uses Black-Scholes with each leg\'s IV held constant; "now" at 0% can differ slightly from the market mark.');
