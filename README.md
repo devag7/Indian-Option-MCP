@@ -369,7 +369,7 @@ cp .env.example .env
 | `KITE_API_KEY` | — | Zerodha Kite API key (only if `zerodha`) |
 | `KITE_API_SECRET` | — | Zerodha Kite API secret (only if `zerodha`) |
 | `KITE_ACCESS_TOKEN` | — | Zerodha session token, refreshed daily (only if `zerodha`) |
-| `RISK_FREE_RATE` | `7` | Annual risk-free rate in percent for Black-Scholes, IV and probability of profit. Brokers differ: some quote IV with `0`, which reads about 1 point higher on near-month options |
+| `RISK_FREE_RATE` | `7` | Annual risk-free rate in percent for Black-Scholes, IV and probability of profit. Option-chain IVs barely depend on it (they are solved against the options-implied forward); `calculate_iv` and the other calculators use it directly, and some brokers quote those with `0` |
 | `INDIAN_OPTION_MCP_CACHE_DIR` | `~/.cache/indian-option-mcp` | Where downloaded NSE archive files are kept (past files never change). `off` disables the disk cache |
 
 ---
