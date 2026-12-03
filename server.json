@@ -7,12 +7,12 @@
     "url": "https://github.com/devag7/Indian-Option-MCP",
     "source": "github"
   },
-  "version": "1.3.1",
+  "version": "1.3.2",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "indian-option-mcp",
-      "version": "1.3.1",
+      "version": "1.3.2",
       "transport": {
         "type": "stdio"
       },
@@ -38,6 +38,11 @@
           "description": "Zerodha Kite access token, refreshed daily (only with DATA_PROVIDER=zerodha)",
           "isRequired": false,
           "isSecret": true
+        },
+        {
+          "name": "RISK_FREE_RATE",
+          "description": "Annual risk-free rate in percent used by Black-Scholes, IV and probability of profit (default 7; 0 matches brokers that quote IV without interest)",
+          "isRequired": false
         },
         {
           "name": "INDIAN_OPTION_MCP_CACHE_DIR",

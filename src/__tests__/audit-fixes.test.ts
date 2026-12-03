@@ -161,3 +161,18 @@ describe('independent review findings', () => {
     expect(analyzeFutures(rows, 'NIFTY', '2026-12-01').contracts.map((c) => c.expiry)).toEqual(['2026-12-29']);
   });
 });
+
+describe('RISK_FREE_RATE parsing', async () => {
+  const { parseRiskFreeRate } = await import('../utils/rate.js');
+  it('defaults to 7 % and reads percent values', () => {
+    expect(parseRiskFreeRate(undefined)).toBe(0.07);
+    expect(parseRiskFreeRate('')).toBe(0.07);
+    expect(parseRiskFreeRate('6.5')).toBeCloseTo(0.065);
+    expect(parseRiskFreeRate('0')).toBe(0);
+    expect(parseRiskFreeRate('5%')).toBeCloseTo(0.05);
+  });
+  it('ignores bad values', () => {
+    expect(parseRiskFreeRate('abc')).toBe(0.07);
+    expect(parseRiskFreeRate('90')).toBe(0.07);
+  });
+});

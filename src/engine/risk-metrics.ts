@@ -4,6 +4,7 @@
  * Kelly Criterion, and position sizing for Indian options strategies.
  */
 
+import { DEFAULT_RISK_FREE_RATE } from '../utils/rate.js';
 import { normCDF } from '../utils/math.js';
 
 /**
@@ -25,7 +26,7 @@ export function probabilityOfProfit(
   iv: number,
   daysToExpiry: number,
   strategyType: 'CREDIT' | 'DEBIT',
-  r: number = 0.07
+  r: number = DEFAULT_RISK_FREE_RATE
 ): number {
   if (breakevens.length === 0 || spotPrice <= 0 || iv <= 0 || daysToExpiry <= 0) return 0;
 

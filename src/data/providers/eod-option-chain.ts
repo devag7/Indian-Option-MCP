@@ -6,11 +6,12 @@
 // Black-Scholes and reported in percent, matching NSE's live convention.
 // ────────────────────────────────────────────────────────────────────────────
 
+import { DEFAULT_RISK_FREE_RATE } from '../../utils/rate.js';
 import { calculateIV } from '../../engine/implied-volatility.js';
 import type { OptionChainData, OptionChainRow, OptionData } from './base.provider.js';
 import type { FoBhavcopy, FoBhavRow } from './nse-archives.js';
 
-export const RISK_FREE_RATE = 0.07;
+export const RISK_FREE_RATE = DEFAULT_RISK_FREE_RATE;
 const MS_PER_YEAR = 365 * 86_400_000;
 
 /** Years from the bhavcopy session close (15:30 IST) to expiry close. */
