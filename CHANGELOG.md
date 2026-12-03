@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-03
+
 ### Added
 - `RISK_FREE_RATE` environment variable (percent) sets the default rate for Black-Scholes, implied volatility, probability of profit and position analysis. Default stays 7%; `0` matches brokers that quote IV without an interest rate.
 - `pnpm run kite-check` tests the Zerodha Kite data source live with your own keys.

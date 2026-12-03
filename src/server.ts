@@ -105,7 +105,7 @@ function sigmaCoverage(k: number): number {
 }
 
 /** Server version; keep in step with package.json and server.json. */
-export const SERVER_VERSION = '1.3.1';
+export const SERVER_VERSION = '1.3.2';
 
 export function createServer(): McpServer {
   const server = withToolMetadata(new McpServer(
