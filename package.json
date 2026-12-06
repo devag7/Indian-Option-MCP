@@ -1,6 +1,6 @@
 {
   "name": "indian-option-mcp",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "mcpName": "io.github.devag7/indian-option-mcp",
   "description": "MCP server for Indian options (NSE F&O): live option chains, Greeks, 34 strategies, OI, max pain and IV vs realised volatility. Works in Claude, Cursor, VS Code and any MCP client.",
   "type": "module",
@@ -66,7 +66,10 @@
   "bugs": {
     "url": "https://github.com/devag7/Indian-Option-MCP/issues"
   },
-  "author": "devag7",
+  "author": {
+    "name": "Dev Agarwalla",
+    "url": "https://me.devshipit.com"
+  },
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
