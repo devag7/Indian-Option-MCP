@@ -7,11 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-06
+
 ### Added
 - `Dockerfile` that builds the server and runs it over stdio, so registries such as Glama can build, inspect and score it.
 
 ### Changed
 - Rewrote every tool description to say what the tool returns, when to use it and which sibling tool to use instead, and what data it reads (live chain, end-of-day archives or pure calculation). Every parameter, including option-leg fields, now has a description. Corrected two claims: `get_option_chain` does not return bid/ask, and `suggest_strategy` does not take capital.
+- npm `author` now names Dev Agarwalla with a link to me.devshipit.com.
 
 ## [1.4.0] - 2026-12-03
 
