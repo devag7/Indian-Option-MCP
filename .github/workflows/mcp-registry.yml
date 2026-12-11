@@ -1,0 +1,62 @@
+name: MCP Registry
+
+# Publishes server.json to the official MCP Registry after each successful
+# release, using GitHub OIDC (no stored secret). Run it by hand with a tag to
+# publish a version that was released before this workflow existed.
+on:
+  workflow_run:
+    workflows: ['Release & Publish']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish, e.g. v1.4.1'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PUBLISHER_VERSION: v1.8.1
+  PUBLISHER_SHA256: a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_sha }}
+
+      - name: Check server.json matches package.json
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          srv=$(node -p "require('./server.json').version")
+          npkg=$(node -p "require('./server.json').packages[0].version")
+          echo "package.json=$pkg server.json=$srv package=$npkg"
+          test "$pkg" = "$srv" && test "$pkg" = "$npkg"
+
+      - name: Install checksum-verified mcp-publisher
+        run: |
+          curl -fsSL -o publisher.tgz "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${PUBLISHER_SHA256}  publisher.tgz" | sha256sum -c -
+          tar xzf publisher.tgz mcp-publisher
+
+      - name: Skip if this version is already listed
+        id: plan
+        run: |
+          v=$(node -p "require('./server.json').version")
+          if curl -fsS "https://registry.modelcontextprotocol.io/v0/servers?search=io.github.devag7/indian-option-mcp&version=$v" | grep -q "\"version\":\"$v\""; then
+            echo "present=true" >> "$GITHUB_OUTPUT"; echo "Registry already has $v"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish
+        if: steps.plan.outputs.present == 'false'
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish server.json
