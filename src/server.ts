@@ -49,6 +49,7 @@ import { formatCurrency, formatNumber, formatPercent, formatLargeNumber, formatO
 // Types — use the provider's own interface, not the model
 import type { OptionChainData, OptionData } from './data/providers/base.provider.js';
 import { registerAnalyticsTools } from './tools/analytics-tools.js';
+import { registerGexTools } from './tools/gex-tools.js';
 import { withToolMetadata } from './tools/tool-metadata.js';
 
 const provider = createDataProvider();
@@ -147,6 +148,7 @@ export function createServer(): McpServer {
   }
 
   registerAnalyticsTools(server, getChain);
+  registerGexTools(server, getChain);
 
   // Helper: get index info (strike interval etc)
   function getStrikeInterval(symbol: string, chain?: OptionChainData): number {

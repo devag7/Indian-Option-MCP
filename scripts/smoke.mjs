@@ -89,6 +89,11 @@ const CASES = [
   ['futures_analysis', { symbol: 'TCS' }],
   ['futures_analysis', { symbol: 'NOTASYMBOL' }, { expectError: true }],
   ['analyze_position', { symbol: 'NIFTY', legs: [{ type: 'FUT', action: 'BUY', lots: 1, entry_price: 1 }] }, { dynamic: 'position' }],
+  ['gex_levels', { symbol: 'NIFTY' }],
+  ['gex_levels', { symbol: 'BANKNIFTY' }],
+  ['gex_levels', { symbol: 'RELIANCE' }, { expectError: true }],
+  ['gex_levels', { symbol: 'SENSEX' }, { expectError: true }],
+  ['pin_risk', { symbol: 'NIFTY' }],
 ];
 
 const BAD_TEXT = /\bNaN\b|\bInfinity\b|\bundefined\b|\[object Object\]/;

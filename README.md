@@ -11,7 +11,7 @@
   <a href="https://www.npmjs.com/package/indian-option-mcp"><img src="https://img.shields.io/npm/dm/indian-option-mcp?style=flat-square&color=blue" alt="Downloads" /></a>
   <a href="https://github.com/devag7/Indian-Option-MCP/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/devag7/Indian-Option-MCP/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
   <a href="https://github.com/devag7/Indian-Option-MCP/stargazers"><img src="https://img.shields.io/github/stars/devag7/Indian-Option-MCP?style=flat-square&color=FFD700" alt="Stars" /></a>
-  <img src="https://img.shields.io/badge/tools-33-ffd93d?style=flat-square" alt="33 tools" />
+  <img src="https://img.shields.io/badge/tools-35-ffd93d?style=flat-square" alt="35 tools" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT" />
   <a href="https://glama.ai/mcp/servers/devag7/Indian-Option-MCP"><img src="https://glama.ai/mcp/servers/devag7/Indian-Option-MCP/badge" alt="Glama MCP" height="20" /></a>
 </p>
@@ -126,6 +126,10 @@ Most NSE scrapers break after market hours, after NSE API changes, or on network
 | `get_pcr` | Put-Call Ratio (OI, Volume, and Change based) with interpretation |
 | `highest_oi_strikes` | OI-based support & resistance levels |
 | `oi_change_analysis` | Change in OI patterns — emerging support/resistance |
+| `gex_levels` | **Gamma exposure (GEX)** by strike for NIFTY and BANKNIFTY: net GEX, **gamma flip level**, call wall and put wall |
+| `pin_risk` | **Expiry pin picture**: time left, max pain, where OI clusters within ±2% of spot, plus the gamma flip and walls |
+
+> **GEX assumption.** Open interest does not show who holds which side. `gex_levels` and `pin_risk` assume dealers are long the calls and short the puts (call gamma counts positive, put gamma negative). Dealer positioning is **assumed, not observed**: the levels are model output from Black-Scholes gamma at the chain's own IVs, not a fact about the market, and not a trade signal. NIFTY and BANKNIFTY only (SENSEX needs a BSE chain provider).
 
 ### 📉 IV Analytics
 | Tool | Description |
@@ -387,6 +391,7 @@ indian-option-mcp/
 │   ├── server.ts                   # MCP server — core tools, resource and prompts
 │   ├── tools/
 │   │   ├── analytics-tools.ts      # iv_rank, fii_dii_positioning, futures_analysis, analyze_position
+│   │   ├── gex-tools.ts            # gex_levels, pin_risk
 │   │   └── tool-metadata.ts        # Titles and read-only annotations for every tool
 │   │
 │   ├── data/
