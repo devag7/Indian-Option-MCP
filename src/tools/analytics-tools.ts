@@ -21,7 +21,7 @@ import { summarizeParticipants } from '../engine/participants.js';
 import { analyzePosition, yearsUntil, type PositionLeg } from '../engine/position.js';
 import { formatCurrency, formatNumber } from '../utils/format.js';
 import { expiryDateKey } from '../utils/date.js';
-import { parseBrokerPositions, groupByUnderlying, resolveExpiry } from '../engine/broker-positions.js';
+import { parseBrokerPositions, groupByUnderlying, resolveExpiry, type BrokerPosition } from '../engine/broker-positions.js';
 
 const R = DEFAULT_RISK_FREE_RATE;
 const IV_BUDGET_MS = 30_000;
@@ -319,15 +319,16 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
   // ── Broker positions bridge ─────────────────────────────────────────
   server.tool(
     'analyze_broker_positions',
-    'Analyse F&O positions exactly as a broker returns them: paste the positions JSON from the Zerodha Kite, Upstox, Dhan or Angel One MCP or API (or a CSV export with a header row) and get, per underlying, live mark-to-market P&L, net delta/gamma/theta/vega, P&L if spot moves ±1–5% now and at expiry, breakevens and max profit/loss. Reads trading symbols such as NIFTY25DEC24600CE, NIFTY25D1624600CE (weekly), BANKNIFTY26JANFUT and NIFTY-Dec2026-24600-CE; closed rows, equity and non-NSE contracts are listed as skipped. Read-only: nothing is stored, sent to a broker or traded. Use analyze_position instead when you want to type the legs yourself.',
+    'Analyse F&O positions exactly as a broker returns them: paste the positions JSON from the Zerodha Kite, Upstox, Dhan or Angel One MCP or API (or a CSV export with a header row) and get, per underlying, live mark-to-market P&L, net delta/gamma/theta/vega, P&L if spot moves ±1–5% now and at expiry, breakevens and max profit/loss. Reads trading symbols such as NIFTY25DEC24600CE, NIFTY25D1624600CE (weekly), BANKNIFTY26JANFUT, NIFTY-Dec2026-24600-CE (Dhan), NIFTY 24600 CE 29 DEC 26 (Upstox) and NIFTY29DEC2624600CE (Angel One); an expiry date field in the row wins over the symbol. When a list holds net and day rows, only the net rows are counted. Closed rows, equity and non-NSE contracts are listed as skipped. Read-only: nothing is stored, sent to a broker or traded. Use analyze_position instead when you want to type the legs yourself.',
     {
       positions: z.string().trim().min(2).max(200_000).describe('Positions as JSON (array, or the broker response holding it) or CSV/TSV with a header row. Needs a trading symbol (or underlying + strike + option type + expiry), net quantity in units (negative = short) and average price.'),
       underlying: z.string().trim().max(30).optional().describe('Only analyse this underlying, e.g. NIFTY'),
     },
     async ({ positions, underlying }) => {
-      const { positions: parsed, skipped } = parseBrokerPositions(positions);
+      const { positions: all, skipped, notes: parseNotes } = parseBrokerPositions(positions);
       const only = underlying ? normSymbol(underlying) : undefined;
-      const groups = groupByUnderlying(only ? parsed.filter((p) => p.underlying === only) : parsed);
+      const parsed = only ? all.filter((p) => p.underlying === only) : all;
+      const groups = groupByUnderlying(parsed);
       if (!groups.size) {
         const why = skipped.length ? skipped.map((s) => `  • ${s.row}: ${s.reason}`) : [];
         throw new Error([only ? `No open F&O positions for ${only} in the input.` : 'No open NSE F&O positions found in the input.', ...why].join('\n'));
@@ -342,7 +343,22 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
           const listed = base.expiryDates.map((e) => { try { return expiryDateKey(e); } catch { return e; } });
           const legs: z.infer<typeof legSchema>[] = [];
           const unresolved: string[] = [];
-          for (const p of rows) {
+          const oddLots: string[] = [];
+          // A compact symbol with two readings (NSE "YY MMM strike" or Angel One "DD MMM YY strike"):
+          // take the first whose expiry is listed and whose strike is in that expiry's chain.
+          const pickReading = async (pos: BrokerPosition): Promise<BrokerPosition> => {
+            if (!pos.alt || pos.type === 'FUT') return pos;
+            for (const r of [pos, pos.alt]) {
+              const e = resolveExpiry(r, listed);
+              if (!e) continue;
+              const chain = e === expiryDateKey(base.expiryDate) ? base : await getChain(sym, e).catch(() => undefined);
+              if (chain?.rows.some((row) => row.strikePrice === r.strike && row[r.type as 'CE' | 'PE'])) return { ...pos, ...r, alt: undefined };
+            }
+            return pos;
+          };
+          for (const raw of rows) {
+            const p = await pickReading(raw);
+            if (Math.abs(p.quantity) % lotSize !== 0) oddLots.push(`${p.source}: quantity ${p.quantity} is not a multiple of the lot size ${lotSize}. It is read as units; if your broker shows lots, multiply by ${lotSize} first.`);
             let expiry: string | undefined;
             if (p.type === 'FUT') {
               expiry = `${p.year}-${String(p.month).padStart(2, '0')}-01`; // futures match on the month
@@ -362,11 +378,13 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
           }
           if (legs.length) out.push(...(await positionReport(sym, legs)));
           if (unresolved.length) out.push('', 'Not analysed:', ...unresolved.map((u) => `  • ${u}`));
+          if (oddLots.length) out.push('', ...oddLots.map((u) => `Check: ${u}`));
         } catch (err) {
           out.push(`${sym}: could not analyse (${err instanceof Error ? err.message : String(err)})`);
         }
       }
       if (skipped.length) out.push('', `Skipped ${skipped.length} row${skipped.length === 1 ? '' : 's'}:`, ...skipped.slice(0, 20).map((s) => `  • ${s.row}: ${s.reason}`));
+      if (parseNotes.length) out.push('', ...parseNotes.map((n) => `Note: ${n}`));
       out.push('', 'Quantities are read as units (Kite, Upstox and Dhan report units, not lots); lots = units ÷ lot size.');
       return text(out);
     },

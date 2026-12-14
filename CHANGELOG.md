@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `analyze_broker_positions`: paste positions from the Zerodha Kite, Upstox, Dhan or Angel One MCP/API (JSON) or a CSV export and get live P&L, net Greeks and spot scenarios per underlying, using the same engine as `analyze_position`. Parses NSE monthly, weekly and dash-style trading symbols; closed, equity and non-NSE rows are listed as skipped.
+- `analyze_broker_positions`: paste positions from the Zerodha Kite, Upstox, Dhan or Angel One MCP/API (JSON) or a CSV export and get live P&L, net Greeks and spot scenarios per underlying, using the same engine as `analyze_position`. Parses NSE monthly and weekly, Dhan dash-style, Upstox spaced and Angel One DD-MMM-YY trading symbols, lets a row's own expiry date decide the contract, and counts only net rows when a list also holds day rows; closed, equity and non-NSE rows are listed as skipped.
 - `gex_levels` and `pin_risk` for NIFTY and BANKNIFTY: gamma exposure by strike, net GEX, gamma flip level, call and put walls, and where open interest clusters into expiry. Dealer positioning is assumed (dealers long calls, short puts), not observed.
 
 ## [1.4.1] - 2026-12-06

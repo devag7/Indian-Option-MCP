@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { parseTradingSymbol, parseBrokerPositions, groupByUnderlying, resolveExpiry } from '../engine/broker-positions.js';
 
 describe('parseTradingSymbol', () => {
@@ -91,5 +91,77 @@ describe('resolveExpiry', () => {
     expect(resolveExpiry({ underlying: 'NIFTY', type: 'CE', strike: 1, year: 2025, month: 12, day: 16 }, listed)).toBe('2025-12-16');
     expect(resolveExpiry({ underlying: 'NIFTY', type: 'CE', strike: 1, year: 2025, month: 12, day: 17 }, listed)).toBeNull();
     expect(resolveExpiry({ underlying: 'NIFTY', type: 'CE', strike: 1, year: 2026, month: 3 }, listed)).toBeNull();
+  });
+});
+
+describe('other brokers and duplicate rows', () => {
+  // The Angel One reading is only offered for years that can still be open, so pin the clock.
+  beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-15T06:00:00Z')); });
+  afterAll(() => { vi.useRealTimers(); });
+
+  it('reads Upstox symbols (samples from the Upstox instrument docs)', () => {
+    expect(parseTradingSymbol('RELIANCE 1380 CE 30 MAR 26')).toEqual({ underlying: 'RELIANCE', type: 'CE', strike: 1380, year: 2026, month: 3, day: 30 });
+    expect(parseTradingSymbol('NIFTY 20400 PE 17 APR 25')).toEqual({ underlying: 'NIFTY', type: 'PE', strike: 20400, year: 2025, month: 4, day: 17 });
+    expect(parseTradingSymbol('RELIANCE FUT 30 MAR 26')).toEqual({ underlying: 'RELIANCE', type: 'FUT', strike: 0, year: 2026, month: 3, day: 30 });
+  });
+
+  it('keeps both readings of a compact symbol that fits NSE (YY MMM) and Angel One (DD MMM YY)', () => {
+    expect(parseTradingSymbol('NIFTY29DEC2626000CE')).toEqual({
+      underlying: 'NIFTY', type: 'CE', strike: 2626000, year: 2029, month: 12,
+      alt: { underlying: 'NIFTY', type: 'CE', strike: 26000, year: 2026, month: 12, day: 29 },
+    });
+    // Real Kite symbols that also fit the Angel layout: the NSE reading stays first.
+    expect(parseTradingSymbol('NIFTY26DEC27500CE')).toMatchObject({ strike: 27500, year: 2026, month: 12, alt: { strike: 500, year: 2027, day: 26 } });
+    expect(parseTradingSymbol('NIFTY28DEC27500CE')).toMatchObject({ strike: 27500, year: 2028, month: 12 });
+    // Only one reading possible.
+    expect(parseTradingSymbol('BANKNIFTY29DEC26FUT')).toEqual({ underlying: 'BANKNIFTY', type: 'FUT', strike: 0, year: 2026, month: 12, day: 29 });
+    expect(parseTradingSymbol('NIFTY22DEC2626000CE')).toEqual({ underlying: 'NIFTY', type: 'CE', strike: 26000, year: 2026, month: 12, day: 22 });
+    expect(parseTradingSymbol('NIFTY26D2226000CE')).toEqual({ underlying: 'NIFTY', type: 'CE', strike: 26000, year: 2026, month: 12, day: 22 });
+    expect(parseTradingSymbol('NIFTY2710526000PE')).toEqual({ underlying: 'NIFTY', type: 'PE', strike: 26000, year: 2027, month: 1, day: 5 });
+    expect(parseTradingSymbol('NIFTY26DEC26000CE')).toEqual({ underlying: 'NIFTY', type: 'CE', strike: 26000, year: 2026, month: 12 });
+  });
+
+  it('reads an Angel One row: avgnetprice, netqty, and expirydate settles the symbol', () => {
+    const angel = JSON.stringify({ status: true, data: [{
+      exchange: 'NFO', tradingsymbol: 'NIFTY29DEC2626000CE', symbolname: 'NIFTY', instrumenttype: 'OPTIDX', strikeprice: '26000',
+      optiontype: 'CE', expirydate: '29DEC2026', lotsize: '65', netqty: '-65', avgnetprice: '200.50', netprice: '200.50',
+    }] });
+    const { positions, skipped } = parseBrokerPositions(angel);
+    expect(skipped).toEqual([]);
+    expect(positions).toEqual([{ underlying: 'NIFTY', type: 'CE', strike: 26000, year: 2026, month: 12, day: 29, quantity: -65, averagePrice: 200.5, source: 'NIFTY29DEC2626000CE' }]);
+  });
+
+  it("lets a Dhan row's drvExpiryDate set the contract for a month-only symbol", () => {
+    const row = (drvExpiryDate: string) => JSON.stringify([{ tradingSymbol: 'NIFTY-Dec2026-26000-CE', netQty: 65, costPrice: 150, drvExpiryDate, drvOptionType: 'CALL', drvStrikePrice: 26000 }]);
+    expect(parseBrokerPositions(row('2026-12-22')).positions[0]).toMatchObject({ year: 2026, month: 12, day: 22, strike: 26000 });
+    const clash = parseBrokerPositions(row('2027-01-05'));
+    expect(clash.positions).toEqual([]);
+    expect(clash.skipped[0]!.reason).toMatch(/DEC 2026 but the row's expiry field says 5 JAN 2027/);
+    const placeholder = parseBrokerPositions(row('0001-01-01'));
+    expect(placeholder.positions[0]!.day).toBeUndefined();
+    expect(placeholder.notes[0]).toMatch(/read as the monthly contract/);
+  });
+
+  it('counts the net row once when a flat list also holds its day row', () => {
+    const r = (view: string, product = 'NRML') => ({ view, tradingsymbol: 'NIFTY26DEC26000CE', exchange: 'NFO', product, quantity: 65, average_price: 200 });
+    const both = parseBrokerPositions(JSON.stringify({ data: [r('net'), r('day')], pagination: { total: 2 } }));
+    expect(both.positions).toHaveLength(1);
+    expect(both.notes[0]).toMatch(/Ignored 1 day-view row/);
+    // Same contract under two products is two real positions.
+    expect(parseBrokerPositions(JSON.stringify([r('net', 'MIS'), r('net', 'NRML')])).positions).toHaveLength(2);
+    // A list with only day rows is all there is to read.
+    const dayOnly = parseBrokerPositions(JSON.stringify([r('day')]));
+    expect(dayOnly.positions).toHaveLength(1);
+    expect(dayOnly.notes).toEqual([]);
+  });
+
+  it('skips BSE and MCX rows by their exchange field', () => {
+    const { positions, skipped } = parseBrokerPositions(JSON.stringify([
+      { tradingsymbol: 'SENSEX26DEC85000CE', exchange: 'BFO', quantity: 20, average_price: 400 },
+      { tradingSymbol: 'CRUDEOIL-Dec2026-FUT', exchangeSegment: 'MCX_COMM', netQty: 100, costPrice: 5200 },
+      { tradingsymbol: 'NIFTY26DEC26000CE', exchange: 'NFO', quantity: 65, average_price: 200 },
+    ]));
+    expect(positions).toHaveLength(1);
+    expect(skipped.map((x) => x.reason)).toEqual([expect.stringContaining('BFO'), expect.stringContaining('MCX_COMM')]);
   });
 });

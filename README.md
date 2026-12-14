@@ -160,7 +160,7 @@ Most NSE scrapers break after market hours, after NSE API changes, or on network
 | Tool | Description |
 |:-----|:------------|
 | `analyze_position` | Your open position (options and futures, any expiries): live P&L per leg, net delta/gamma/theta/vega in ₹, P&L if spot moves ±1–5% now and at expiry, breakevens, max profit/loss. Read-only |
-| `analyze_broker_positions` | **Broker bridge**: paste positions JSON from the Kite, Upstox, Dhan or Angel One MCP/API (or a CSV export) and get the same P&L, Greeks and spot scenarios for every underlying. Reads symbols like `NIFTY25DEC24600CE`, weekly `NIFTY25D1624600CE` and `NIFTY-Dec2026-24600-CE`. Read-only |
+| `analyze_broker_positions` | **Broker bridge**: paste positions JSON from the Kite, Upstox, Dhan or Angel One MCP/API (or a CSV export) and get the same P&L, Greeks and spot scenarios for every underlying. Reads symbols like `NIFTY25DEC24600CE`, weekly `NIFTY25D1624600CE`, Dhan `NIFTY-Dec2026-24600-CE`, Upstox `NIFTY 24600 CE 29 DEC 26` and Angel One `NIFTY29DEC2624600CE`; day rows are ignored when net rows are present. Read-only |
 | `estimate_margin` | SPAN + Exposure margin estimate for option strategies |
 | `probability_of_profit` | POP calculation using log-normal distribution |
 | `position_sizing` | Optimal lot count based on capital & risk tolerance |

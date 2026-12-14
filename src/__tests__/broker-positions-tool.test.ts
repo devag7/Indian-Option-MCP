@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import type { OptionChainData, OptionData } from '../data/providers/base.provider.js';
 
 // No network: lot size comes from a stub, and the chain from a fixture.
@@ -12,7 +12,7 @@ vi.mock('../data/providers/nse-archives.js', () => ({
 const { registerAnalyticsTools } = await import('../tools/analytics-tools.js');
 
 const spot = 25_000;
-const expiries = ['2026-12-24', '2026-12-31'];
+const expiries = ['2026-12-24', '2026-12-31', '2031-12-30'];
 
 function side(strike: number, type: 'CE' | 'PE', expiry: string): OptionData {
   const intrinsic = Math.max(0, type === 'CE' ? spot - strike : strike - spot);
@@ -25,7 +25,7 @@ function side(strike: number, type: 'CE' | 'PE', expiry: string): OptionData {
 
 async function getChain(_symbol: string, expiry?: string): Promise<OptionChainData> {
   const e = expiry ?? expiries[0]!;
-  const strikes = [24_800, 24_900, 25_000, 25_100, 25_200];
+  const strikes = [24_800, 24_900, 25_000, 25_100, 25_200, 26_500];
   return {
     symbol: 'NIFTY', underlyingValue: spot, expiryDate: e, expiryDates: expiries, strikePrices: strikes,
     rows: strikes.map((k) => ({ strikePrice: k, expiryDate: e, CE: side(k, 'CE', e), PE: side(k, 'PE', e) })),
@@ -63,5 +63,44 @@ describe('analyze_broker_positions tool', () => {
   it('errors clearly when nothing is an open F&O position', async () => {
     const positions = JSON.stringify([{ tradingsymbol: 'INFY', quantity: 5, average_price: 1500 }]);
     await expect(handlers.get('analyze_broker_positions')!({ positions })).rejects.toThrow(/No open NSE F&O positions/);
+  });
+
+  describe('two readings, duplicate rows, lots', () => {
+    beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-17T06:30:00Z')); });
+    afterAll(() => { vi.useRealTimers(); });
+    const run = async (args: Record<string, unknown>) => (await handlers.get('analyze_broker_positions')!(args)).content[0]!.text;
+
+    it('reads an Angel One DD MMM YY symbol when the NSE reading has no such strike', async () => {
+      // NSE reading: Dec 2031 (listed) strike 26,25,100 (not in the chain). Angel reading: 31 Dec 2026 strike 25,100.
+      const out = await run({ positions: JSON.stringify([{ tradingsymbol: 'NIFTY31DEC2625100CE', netqty: '-75', avgnetprice: '120' }]) });
+      expect(out).toMatch(/SELL 1 lot CE 25,?100 2026-12-31: entry ₹120\.00/);
+      expect(out).not.toContain('could not analyse');
+    });
+
+    it('keeps the NSE reading of a Kite symbol that also fits the Angel layout', async () => {
+      const out = await run({ positions: JSON.stringify([{ tradingsymbol: 'NIFTY26DEC26500CE', quantity: 75, average_price: 40 }]) });
+      expect(out).toMatch(/BUY\s+1 lot CE 26,?500 2026-12-31/);
+    });
+
+    it('does not double a position given as net and day rows', async () => {
+      const row = (view: string) => ({ view, tradingsymbol: 'NIFTY26DEC25100CE', quantity: 75, average_price: 120 });
+      const out = await run({ positions: JSON.stringify({ data: [row('net'), row('day')] }) });
+      expect(out).toContain('1 open F&O row across 1 underlying');
+      expect(out.match(/lot CE 25,?100/g)).toHaveLength(1);
+      expect(out).toContain('Ignored 1 day-view row');
+    });
+
+    it('flags a quantity that is not a multiple of the lot size', async () => {
+      const out = await run({ positions: 'symbol,qty,avg\nNIFTY26DEC25100CE,2,120' });
+      expect(out).toMatch(/Check: NIFTY26DEC25100CE: quantity 2 is not a multiple of the lot size 75/);
+    });
+
+    it('counts only the filtered underlying in the header', async () => {
+      const out = await run({ underlying: 'nifty', positions: JSON.stringify([
+        { tradingsymbol: 'NIFTY26DEC25100CE', quantity: 75, average_price: 120 },
+        { tradingsymbol: 'RELIANCE26DEC1300CE', quantity: 500, average_price: 20 },
+      ]) });
+      expect(out).toContain('1 open F&O row across 1 underlying');
+    });
   });
 });

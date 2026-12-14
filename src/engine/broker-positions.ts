@@ -15,6 +15,8 @@
  *   - NSE compact, weekly:   NIFTY25D1624600CE  (YY, month 1-9/O/N/D, DD)
  *   - Dash form:             NIFTY-Dec2026-24600-CE, NIFTY-Dec2026-FUT
  *   - Spaced form:           NIFTY 26 DEC 24600 CE, NIFTY 16 DEC 2025 24600 PE
+ *   - Upstox:                NIFTY 24600 CE 29 DEC 26, RELIANCE FUT 30 MAR 26
+ *   - Angel One:             NIFTY29DEC2624600CE, BANKNIFTY29DEC26FUT (DD MMM YY)
  *   - Exchange prefixes such as "NFO:" or "NSE:" are ignored.
  * Rows can instead give the parts directly (underlying/name, strike,
  * option_type/instrument_type, expiry).
@@ -32,6 +34,12 @@ export interface ParsedSymbol {
   month: number;
   /** Day of month when the symbol carries one (weekly or full date); else undefined. */
   day?: number;
+  /**
+   * Second possible reading of a compact symbol. `NIFTY26DEC27500CE` is Dec 2026 strike 27500
+   * (NSE/Kite, YY MMM) but could also be 26 Dec 2027 strike 500 (Angel One, DD MMM YY). The
+   * symbol alone cannot tell; the caller checks both against the listed expiries and strikes.
+   */
+  alt?: ParsedSymbol;
 }
 
 export interface BrokerPosition extends ParsedSymbol {
@@ -51,6 +59,8 @@ export interface SkippedRow {
 export interface ParseResult {
   positions: BrokerPosition[];
   skipped: SkippedRow[];
+  /** Things the reader should know about how the input was read (e.g. day rows ignored). */
+  notes: string[];
 }
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -64,6 +74,17 @@ export function parseTradingSymbol(raw: string): ParsedSymbol | null {
   let s = raw.trim().toUpperCase();
   s = s.replace(/^[A-Z_]+:/, ''); // NFO:, NSE:, NSE_FO:
   if (!s) return null;
+
+  // Upstox: <underlying> <strike> <CE/PE> <dd MMM yy> | <underlying> FUT <dd MMM yy>
+  const upstox = /^(.+?)\s+(?:(\d+(?:\.\d+)?)\s+(CE|PE)|(FUT))\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4}|\d{2})$/.exec(s);
+  if (upstox) {
+    const month = monthOf(upstox[6]!);
+    const day = Number(upstox[5]);
+    const underlying = upstox[1]!.replace(/\s+/g, '');
+    if (month < 1 || day < 1 || day > 31 || !/^[A-Z&\-]+$/.test(underlying)) return null;
+    const isFut = Boolean(upstox[4]);
+    return { underlying, type: isFut ? 'FUT' : (upstox[3] as LegType), strike: isFut ? 0 : Number(upstox[2]), year: fullYear(Number(upstox[7])), month, day };
+  }
 
   // Spaced form: NIFTY 26 DEC 24600 CE | NIFTY 16 DEC 2025 24600 PE | NIFTY DEC FUT
   if (/\s/.test(s)) {
@@ -106,18 +127,33 @@ export function parseTradingSymbol(raw: string): ParsedSymbol | null {
     return { underlying: dash[1]!, type, strike: type === 'FUT' ? 0 : Number(dash[4]), year: Number(dash[3]), month };
   }
 
-  // Compact monthly: NIFTY25DEC24600CE, NIFTY25DECFUT
-  const monthly = /^([A-Z&\-]+?)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:(\d+(?:\.\d+)?)(CE|PE)|(FUT))$/.exec(s);
-  if (monthly) {
-    const isFut = Boolean(monthly[6]);
-    return {
-      underlying: monthly[1]!,
-      type: isFut ? 'FUT' : (monthly[5] as LegType),
-      strike: isFut ? 0 : Number(monthly[4]),
-      year: fullYear(Number(monthly[2])),
-      month: monthOf(monthly[3]!),
-    };
+  // Compact with a month name. Two layouts share this shape:
+  //   NSE / Kite  YY MMM strike      NIFTY25DEC24600CE, NIFTY25DECFUT
+  //   Angel One   DD MMM YY strike   NIFTY29DEC2624600CE, BANKNIFTY29DEC26FUT
+  const MON = '(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)';
+  const nowYear = new Date().getUTCFullYear();
+  const m1 = new RegExp(`^([A-Z&\\-]+?)(\\d{2})${MON}(?:(\\d+(?:\\.\\d+)?)(CE|PE)|(FUT))$`).exec(s);
+  const monthly: ParsedSymbol | null = m1
+    ? {
+        underlying: m1[1]!,
+        type: m1[6] ? 'FUT' : (m1[5] as LegType),
+        strike: m1[6] ? 0 : Number(m1[4]),
+        year: fullYear(Number(m1[2])),
+        month: monthOf(m1[3]!),
+      }
+    : null;
+  const m2 = new RegExp(`^([A-Z&\\-]+?)(\\d{2})${MON}(\\d{2})(?:([1-9]\\d*(?:\\.\\d+)?)(CE|PE)|(FUT))$`).exec(s);
+  let angel: ParsedSymbol | null = null;
+  if (m2) {
+    const day = Number(m2[2]);
+    const year = fullYear(Number(m2[4]));
+    // A contract that can still be open: this year up to the longest listed index expiry.
+    if (day >= 1 && day <= 31 && year >= nowYear && year <= nowYear + 6) {
+      angel = { underlying: m2[1]!, type: m2[7] ? 'FUT' : (m2[6] as LegType), strike: m2[7] ? 0 : Number(m2[5]), year, month: monthOf(m2[3]!), day };
+    }
   }
+  if (monthly && angel) return monthly.year < nowYear ? angel : { ...monthly, alt: angel };
+  if (monthly ?? angel) return monthly ?? angel;
 
   // Compact weekly: NIFTY25D1624600CE (YY, M = 1-9 or O/N/D, DD, strike)
   const weekly = /^([A-Z&\-]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$/.exec(s);
@@ -136,8 +172,10 @@ type Row = Record<string, unknown>;
 
 const SYMBOL_KEYS = ['tradingsymbol', 'trading_symbol', 'tradingSymbol', 'symbol', 'instrument', 'scrip', 'contract'];
 const QTY_KEYS = ['quantity', 'net_quantity', 'netQty', 'net_qty', 'netquantity', 'qty', 'net'];
-const AVG_KEYS = ['average_price', 'averagePrice', 'avg_price', 'avgPrice', 'avg', 'costPrice', 'cost_price', 'buy_price', 'price'];
-const UNDERLYING_KEYS = ['underlying', 'name', 'underlying_symbol', 'underlyingSymbol'];
+const AVG_KEYS = ['average_price', 'averagePrice', 'avg_price', 'avgPrice', 'avg', 'costPrice', 'cost_price', 'avgnetprice', 'netprice', 'buy_price', 'price'];
+const UNDERLYING_KEYS = ['underlying', 'name', 'underlying_symbol', 'underlyingSymbol', 'symbolname'];
+const EXCHANGE_KEYS = ['exchange', 'exchangeSegment', 'exchange_segment', 'segment'];
+const VIEW_KEYS = ['view'];
 const STRIKE_KEYS = ['strike', 'strike_price', 'strikePrice', 'drvStrikePrice'];
 const TYPE_KEYS = ['option_type', 'optionType', 'instrument_type', 'instrumentType', 'drvOptionType', 'type'];
 const EXPIRY_KEYS = ['expiry', 'expiry_date', 'expiryDate', 'drvExpiryDate'];
@@ -153,6 +191,20 @@ function pick(row: Row, keys: string[]): unknown {
 
 const num = (v: unknown): number => (typeof v === 'number' ? v : typeof v === 'string' ? Number(v.replace(/[,₹\s]/g, '')) : NaN);
 
+/** A full expiry date from a row field: 2026-12-29, 29-Dec-2026, 29 DEC 26, 29DEC2026. Placeholder dates (year < 2000) are ignored. */
+function parseDate(v: unknown): { year: number; month: number; day: number } | null {
+  const e = String(v ?? '').trim();
+  const d = /^(\d{4})-(\d{2})-(\d{2})/.exec(e);
+  const n = /^(\d{1,2})[-\s\/]?([A-Za-z]{3})[A-Za-z]*[-\s\/]?(\d{4}|\d{2})\b/.exec(e);
+  const out = d
+    ? { year: Number(d[1]), month: Number(d[2]), day: Number(d[3]) }
+    : n
+      ? { year: fullYear(Number(n[3])), month: monthOf(n[2]!), day: Number(n[1]) }
+      : null;
+  if (!out || out.year < 2000 || out.month < 1 || out.month > 12 || out.day < 1 || out.day > 31) return null;
+  return out;
+}
+
 function legFromParts(row: Row): ParsedSymbol | null {
   const u = pick(row, UNDERLYING_KEYS);
   const t = String(pick(row, TYPE_KEYS) ?? '').toUpperCase();
@@ -160,12 +212,9 @@ function legFromParts(row: Row): ParsedSymbol | null {
   if (typeof u !== 'string' || !e) return null;
   const type: LegType | null = t.includes('CE') || t === 'CALL' ? 'CE' : t.includes('PE') || t === 'PUT' ? 'PE' : t.includes('FUT') ? 'FUT' : null;
   if (!type) return null;
-  const d = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(e)) ?? null;
-  const n = /^(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{4})/.exec(String(e)) ?? null;
-  let year: number, month: number, day: number;
-  if (d) [year, month, day] = [Number(d[1]), Number(d[2]), Number(d[3])];
-  else if (n) [year, month, day] = [Number(n[3]), monthOf(n[2]!), Number(n[1])];
-  else return null;
+  const date = parseDate(e);
+  if (!date) return null;
+  const { year, month, day } = date;
   const strike = type === 'FUT' ? 0 : num(pick(row, STRIKE_KEYS));
   if (type !== 'FUT' && !(strike > 0)) return null;
   return { underlying: u.toUpperCase().replace(/\s+/g, ''), type, strike, year, month, day };
@@ -230,13 +279,50 @@ export function parseBrokerPositions(input: string): ParseResult {
 
   const positions: BrokerPosition[] = [];
   const skipped: SkippedRow[] = [];
+  const notes: string[] = [];
+
+  // Some sources (the Kite MCP, for one) return one flat list holding a `net` row and a `day`
+  // row for the same contract. The net row is the open quantity; counting both doubles it.
+  const viewOf = (r: Row) => String(pick(r, VIEW_KEYS) ?? '').toLowerCase();
+  if (rows.some((r) => viewOf(r) === 'net')) {
+    const before = rows.length;
+    rows = rows.filter((r) => viewOf(r) !== 'day');
+    const dropped = before - rows.length;
+    if (dropped) notes.push(`Ignored ${dropped} day-view row${dropped === 1 ? '' : 's'}: the net rows already hold the open quantity.`);
+  }
+
   for (const row of rows) {
     const symRaw = pick(row, SYMBOL_KEYS);
     const label = typeof symRaw === 'string' ? symRaw : JSON.stringify(row).slice(0, 60);
-    const parsed = (typeof symRaw === 'string' ? parseTradingSymbol(symRaw) : null) ?? legFromParts(row);
+    const exchange = String(pick(row, EXCHANGE_KEYS) ?? '').toUpperCase();
+    if (/^(BFO|BSE|MCX|BCD|CDS|NCD|NCO|NSE_COM)/.test(exchange)) {
+      skipped.push({ row: label, reason: `${exchange} contract: only NSE F&O (NFO) is analysed` });
+      continue;
+    }
+    const fromSymbol = typeof symRaw === 'string' ? parseTradingSymbol(symRaw) : null;
+    let parsed: ParsedSymbol | null = fromSymbol ?? legFromParts(row);
     if (!parsed) {
       skipped.push({ row: label, reason: 'not an NSE option or future this tool can read (equity, MCX, BSE or an unknown symbol format)' });
       continue;
+    }
+    if (fromSymbol) {
+      // The row's own expiry date outranks what the symbol implies: it picks between two
+      // readings of a compact symbol and turns a month-only symbol into the exact contract.
+      const rowDate = parseDate(pick(row, EXPIRY_KEYS));
+      if (rowDate) {
+        const match = [fromSymbol, fromSymbol.alt].find(
+          (r): r is ParsedSymbol => !!r && r.year === rowDate.year && r.month === rowDate.month && (r.day === undefined || r.day === rowDate.day),
+        );
+        if (!match) {
+          const ym = (r: { year: number; month: number; day?: number }) => `${r.day ? `${r.day} ` : ''}${MONTHS[r.month - 1]} ${r.year}`;
+          skipped.push({ row: label, reason: `the symbol reads as ${ym(fromSymbol)} but the row's expiry field says ${ym(rowDate)}; not analysed` });
+          continue;
+        }
+        const { alt: _alt, ...chosen } = match;
+        parsed = chosen.type === 'FUT' ? chosen : { ...chosen, day: rowDate.day };
+      } else if (fromSymbol.day === undefined && fromSymbol.type !== 'FUT' && /-[A-Z]{3}\d{4}-/i.test(String(symRaw))) {
+        notes.push(`${label}: the symbol names only the month and the row has no expiry date, so it is read as the monthly contract.`);
+      }
     }
     const qty = num(pick(row, QTY_KEYS));
     if (!Number.isFinite(qty)) {
@@ -254,7 +340,7 @@ export function parseBrokerPositions(input: string): ParseResult {
     }
     positions.push({ ...parsed, quantity: qty, averagePrice: avg, source: label });
   }
-  return { positions, skipped };
+  return { positions, skipped, notes };
 }
 
 /** Group positions by underlying, keeping input order. */
