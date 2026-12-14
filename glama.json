@@ -51,7 +51,9 @@
     "iv_rank",
     "fii_dii_positioning",
     "futures_analysis",
-    "analyze_position"
+    "analyze_position",
+    "gex_levels",
+    "pin_risk"
   ],
   "categories": [
     "finance",
