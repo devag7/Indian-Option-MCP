@@ -11,7 +11,7 @@
   <a href="https://www.npmjs.com/package/indian-option-mcp"><img src="https://img.shields.io/npm/dm/indian-option-mcp?style=flat-square&color=blue" alt="Downloads" /></a>
   <a href="https://github.com/devag7/Indian-Option-MCP/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/devag7/Indian-Option-MCP/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
   <a href="https://github.com/devag7/Indian-Option-MCP/stargazers"><img src="https://img.shields.io/github/stars/devag7/Indian-Option-MCP?style=flat-square&color=FFD700" alt="Stars" /></a>
-  <img src="https://img.shields.io/badge/tools-35-ffd93d?style=flat-square" alt="35 tools" />
+  <img src="https://img.shields.io/badge/tools-36-ffd93d?style=flat-square" alt="36 tools" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT" />
   <a href="https://glama.ai/mcp/servers/devag7/Indian-Option-MCP"><img src="https://glama.ai/mcp/servers/devag7/Indian-Option-MCP/badge" alt="Glama MCP" height="20" /></a>
 </p>
@@ -160,6 +160,7 @@ Most NSE scrapers break after market hours, after NSE API changes, or on network
 | Tool | Description |
 |:-----|:------------|
 | `analyze_position` | Your open position (options and futures, any expiries): live P&L per leg, net delta/gamma/theta/vega in ₹, P&L if spot moves ±1–5% now and at expiry, breakevens, max profit/loss. Read-only |
+| `analyze_broker_positions` | **Broker bridge**: paste positions JSON from the Kite, Upstox, Dhan or Angel One MCP/API (or a CSV export) and get the same P&L, Greeks and spot scenarios for every underlying. Reads symbols like `NIFTY25DEC24600CE`, weekly `NIFTY25D1624600CE` and `NIFTY-Dec2026-24600-CE`. Read-only |
 | `estimate_margin` | SPAN + Exposure margin estimate for option strategies |
 | `probability_of_profit` | POP calculation using log-normal distribution |
 | `position_sizing` | Optimal lot count based on capital & risk tolerance |
@@ -390,7 +391,7 @@ indian-option-mcp/
 │   ├── index.ts                    # Entry point — stdio transport
 │   ├── server.ts                   # MCP server — core tools, resource and prompts
 │   ├── tools/
-│   │   ├── analytics-tools.ts      # iv_rank, fii_dii_positioning, futures_analysis, analyze_position
+│   │   ├── analytics-tools.ts      # iv_rank, fii_dii_positioning, futures_analysis, analyze_position, analyze_broker_positions
 │   │   ├── gex-tools.ts            # gex_levels, pin_risk
 │   │   └── tool-metadata.ts        # Titles and read-only annotations for every tool
 │   │

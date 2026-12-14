@@ -94,6 +94,7 @@ const CASES = [
   ['gex_levels', { symbol: 'RELIANCE' }, { expectError: true }],
   ['gex_levels', { symbol: 'SENSEX' }, { expectError: true }],
   ['pin_risk', { symbol: 'NIFTY' }],
+  ['analyze_broker_positions', { positions: 'tradingsymbol,quantity,average_price\nINFY25DEC1500CE,0,10' }, { expectError: true }],
 ];
 
 const BAD_TEXT = /\bNaN\b|\bInfinity\b|\bundefined\b|\[object Object\]/;
