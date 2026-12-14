@@ -77,6 +77,12 @@ describe('analyze_broker_positions tool', () => {
       expect(out).not.toContain('could not analyse');
     });
 
+    it('settles two readings that both fit the row date by the listed strikes', async () => {
+      // 31 Dec 2031 is not listed here, so use the listed 2031-12-30: NSE reading Dec 2031 strike 31,25,100; Angel reading 30 Dec 2031 strike 25,100.
+      const out = await run({ positions: JSON.stringify([{ tradingsymbol: 'NIFTY30DEC3125100CE', expirydate: '30DEC2031', netqty: '75', avgnetprice: '900' }]) });
+      expect(out).toMatch(/BUY\s+1 lot CE 25,?100 2031-12-30/);
+    });
+
     it('keeps the NSE reading of a Kite symbol that also fits the Angel layout', async () => {
       const out = await run({ positions: JSON.stringify([{ tradingsymbol: 'NIFTY26DEC26500CE', quantity: 75, average_price: 40 }]) });
       expect(out).toMatch(/BUY\s+1 lot CE 26,?500 2026-12-31/);

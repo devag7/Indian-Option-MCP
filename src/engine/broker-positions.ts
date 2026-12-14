@@ -310,16 +310,25 @@ export function parseBrokerPositions(input: string): ParseResult {
       // readings of a compact symbol and turns a month-only symbol into the exact contract.
       const rowDate = parseDate(pick(row, EXPIRY_KEYS));
       if (rowDate) {
-        const match = [fromSymbol, fromSymbol.alt].find(
+        const fits = [fromSymbol, fromSymbol.alt].filter(
           (r): r is ParsedSymbol => !!r && r.year === rowDate.year && r.month === rowDate.month && (r.day === undefined || r.day === rowDate.day),
         );
-        if (!match) {
+        if (!fits.length) {
           const ym = (r: { year: number; month: number; day?: number }) => `${r.day ? `${r.day} ` : ''}${MONTHS[r.month - 1]} ${r.year}`;
           skipped.push({ row: label, reason: `the symbol reads as ${ym(fromSymbol)} but the row's expiry field says ${ym(rowDate)}; not analysed` });
           continue;
         }
-        const { alt: _alt, ...chosen } = match;
-        parsed = chosen.type === 'FUT' ? chosen : { ...chosen, day: rowDate.day };
+        // Both readings can fit the date (NIFTY27APR2726000CE on 27 Apr 2027: Apr 2027 strike
+        // 27,26,000 or 27 Apr 2027 strike 26,000). The row's strike settles it when it equals
+        // exactly one; otherwise both are kept and the listed strikes decide.
+        const rowStrike = num(pick(row, STRIKE_KEYS));
+        const byStrike = fits.filter((r) => r.strike === rowStrike);
+        const order = byStrike.length === 1 ? byStrike : fits;
+        const strip = (r: ParsedSymbol): ParsedSymbol => {
+          const { alt: _alt, ...rest } = r;
+          return rest.type === 'FUT' ? rest : { ...rest, day: rowDate.day };
+        };
+        parsed = order.length > 1 ? { ...strip(order[0]!), alt: strip(order[1]!) } : strip(order[0]!);
       } else if (fromSymbol.day === undefined && fromSymbol.type !== 'FUT' && /-[A-Z]{3}\d{4}-/i.test(String(symRaw))) {
         notes.push(`${label}: the symbol names only the month and the row has no expiry date, so it is read as the monthly contract.`);
       }

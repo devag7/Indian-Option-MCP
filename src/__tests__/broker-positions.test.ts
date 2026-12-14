@@ -131,6 +131,18 @@ describe('other brokers and duplicate rows', () => {
     expect(positions).toEqual([{ underlying: 'NIFTY', type: 'CE', strike: 26000, year: 2026, month: 12, day: 29, quantity: -65, averagePrice: 200.5, source: 'NIFTY29DEC2626000CE' }]);
   });
 
+  it('picks the right reading when the Angel day equals the year digits', () => {
+    const base = { tradingsymbol: 'NIFTY27APR2726000CE', expirydate: '27APR2027', netqty: '65', avgnetprice: '200' };
+    // Row strike given: settled in the parser.
+    expect(parseBrokerPositions(JSON.stringify([{ ...base, strikeprice: '26000' }])).positions[0]).toEqual(
+      { underlying: 'NIFTY', type: 'CE', strike: 26000, year: 2027, month: 4, day: 27, quantity: 65, averagePrice: 200, source: 'NIFTY27APR2726000CE' });
+    // No usable strike: both readings kept, each with the row's date, for the chain to decide.
+    expect(parseBrokerPositions(JSON.stringify([base])).positions[0]).toMatchObject({ strike: 2726000, day: 27, alt: { strike: 26000, year: 2027, month: 4, day: 27 } });
+    // A Kite-style row with an expiry field keeps the NSE reading.
+    expect(parseBrokerPositions(JSON.stringify([{ tradingsymbol: 'NIFTY26DEC27500CE', expiry: '2026-12-29', quantity: 65, average_price: 90 }])).positions[0])
+      .toEqual({ underlying: 'NIFTY', type: 'CE', strike: 27500, year: 2026, month: 12, day: 29, quantity: 65, averagePrice: 90, source: 'NIFTY26DEC27500CE' });
+  });
+
   it("lets a Dhan row's drvExpiryDate set the contract for a month-only symbol", () => {
     const row = (drvExpiryDate: string) => JSON.stringify([{ tradingSymbol: 'NIFTY-Dec2026-26000-CE', netQty: 65, costPrice: 150, drvExpiryDate, drvOptionType: 'CALL', drvStrikePrice: 26000 }]);
     expect(parseBrokerPositions(row('2026-12-22')).positions[0]).toMatchObject({ year: 2026, month: 12, day: 22, strike: 26000 });
