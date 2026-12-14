@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `gex_levels` and `pin_risk` for NIFTY and BANKNIFTY: gamma exposure by strike, net GEX, gamma flip level, call and put walls, and where open interest clusters into expiry. Dealer positioning is assumed (dealers long calls, short puts), not observed.
+
 ## [1.4.1] - 2026-12-06
 
 ### Added
