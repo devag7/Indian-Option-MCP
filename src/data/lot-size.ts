@@ -5,13 +5,14 @@
  */
 
 import { nseArchives } from './providers/nse-archives.js';
+import { bseArchives, isBseSymbol } from './providers/bse-archives.js';
 import { getLotSize as bundledLotSize, isFnOSymbol } from './constants/lot-sizes.js';
 
 const normalise = (s: string) => (s.toUpperCase().trim() === 'NIFTY 50' ? 'NIFTY' : s.toUpperCase().trim());
 
-export async function resolveLotSize(symbol: string): Promise<number> {
+export async function resolveLotSize(symbol: string, expiry?: string): Promise<number> {
   const sym = normalise(symbol);
-  const live = await nseArchives.getLotSize(sym).catch(() => undefined);
+  const live = await (isBseSymbol(sym) ? bseArchives : nseArchives).getLotSize(sym, expiry).catch(() => undefined);
   return live?.lotSize ?? bundledLotSize(sym);
 }
 
@@ -22,7 +23,7 @@ export async function resolveLotSize(symbol: string): Promise<number> {
  */
 export async function assertFnOSymbol(symbol: string): Promise<void> {
   const sym = normalise(symbol);
-  if (isFnOSymbol(sym)) return;
+  if (isFnOSymbol(sym) || isBseSymbol(sym)) return;
   let live: { lotSize: number } | undefined;
   try {
     live = await nseArchives.getLotSize(sym);

@@ -36,7 +36,7 @@ function normalise(symbol: string): string | null {
 const unsupported = (symbol: string) =>
   fail(
     `${symbol.toUpperCase()} is not supported: gex_levels and pin_risk cover ${SUPPORTED.join(' and ')}. ` +
-      (symbol.toUpperCase().trim() === 'SENSEX' ? 'SENSEX needs a BSE option-chain provider, which this server does not have yet.' : 'Single-stock chains are too thin for these figures to mean much.'),
+      (symbol.toUpperCase().trim() === 'SENSEX' ? 'SENSEX and BANKEX chains are end-of-day only (BSE has no free live feed), and these figures need live open interest.' : 'Single-stock chains are too thin for these figures to mean much.'),
   );
 
 export function registerGexTools(server: McpServer, getChain: GetChain): void {
@@ -53,7 +53,7 @@ export function registerGexTools(server: McpServer, getChain: GetChain): void {
       const sym = normalise(symbol);
       if (!sym) return unsupported(symbol);
       const chain = await getChain(sym, expiry);
-      const lot = await resolveLotSize(sym);
+      const lot = await resolveLotSize(sym, chain.expiryDate);
       const years = yearsUntil(chain.expiryDate, chainAsOfMs(chain.timestamp, Date.now()));
       const g = computeGex({ chain, lotSize: lot, years, r: R });
       const spot = chain.underlyingValue;
@@ -93,7 +93,7 @@ export function registerGexTools(server: McpServer, getChain: GetChain): void {
       const sym = normalise(symbol);
       if (!sym) return unsupported(symbol);
       const chain = await getChain(sym, expiry);
-      const lot = await resolveLotSize(sym);
+      const lot = await resolveLotSize(sym, chain.expiryDate);
       const years = yearsUntil(chain.expiryDate, chainAsOfMs(chain.timestamp, Date.now()));
       const spot = chain.underlyingValue;
       const pin = pinCandidates(chain, years);

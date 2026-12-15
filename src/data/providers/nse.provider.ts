@@ -21,6 +21,7 @@ import {
 } from './base.provider.js';
 import { NseArchives, nseArchives } from './nse-archives.js';
 import { buildEodOptionChain } from './eod-option-chain.js';
+import { bseArchives, isBseSymbol } from './bse-archives.js';
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -451,6 +452,14 @@ export class NSEProvider extends BaseProvider {
     const upperSymbol = normaliseSymbol(symbol);
     const failures: string[] = [];
 
+    // SENSEX / BANKEX trade only on BSE: NSE has no chain for them, and BSE's live API refuses
+    // scripted requests (403), so the official BSE end-of-day file is the source.
+    if (isBseSymbol(upperSymbol)) {
+      const bhav = await bseArchives.latestFoBhavcopy();
+      const iso = expiryDate ? parseNSEDate(toNSEDate(expiryDate)) : undefined;
+      return buildEodOptionChain(bhav, upperSymbol, iso, 'BSE');
+    }
+
     // ── Primary: option-chain-v3 (current NSE API since 2025) ──
     try {
       const chain = await this.getOptionChainV3(upperSymbol, expiryDate);
@@ -738,6 +747,7 @@ export class NSEProvider extends BaseProvider {
   }
 
   async getExpiryDates(symbol: string): Promise<string[]> {
+    if (isBseSymbol(symbol)) return (await this.getOptionChain(symbol)).expiryDates;
     try {
       return (await this.getContractExpiries(normaliseSymbol(symbol))).map(parseNSEDate);
     } catch (err: unknown) {
@@ -749,6 +759,7 @@ export class NSEProvider extends BaseProvider {
   }
 
   async getSpotPrice(symbol: string): Promise<number> {
+    if (isBseSymbol(symbol)) return (await this.getOptionChain(symbol)).underlyingValue;
     if (this.isIndex(symbol)) {
       return (await this.getQuote(symbol)).lastPrice;
     }

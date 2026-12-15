@@ -485,14 +485,16 @@ export class NseArchives {
   }
 
   /** Lot size from the latest F&O bhavcopy, or undefined if not an F&O underlying. */
-  async getLotSize(symbol: string): Promise<{ lotSize: number; asOf: string } | undefined> {
+  async getLotSize(symbol: string, expiry?: string): Promise<{ lotSize: number; asOf: string } | undefined> {
     const sym = symbol.toUpperCase().trim() === 'NIFTY 50' ? 'NIFTY' : symbol.toUpperCase().trim();
     const bhav = await this.latestFoBhavcopy();
     const today = bhav.date;
     // Prefer the nearest live contract: later series can carry a revised lot.
-    const row = bhav.rows
+    const live = bhav.rows
       .filter((r) => r.symbol === sym && r.lotSize > 0 && r.expiry > today)
-      .sort((a, b) => a.expiry.localeCompare(b.expiry))[0];
+      .sort((a, b) => a.expiry.localeCompare(b.expiry));
+    // A given expiry uses its own lot (SENSEX moves from 20 to 25 with the Jan 2027 series).
+    const row = (expiry ? live.find((r) => r.expiry === expiry) : undefined) ?? live[0];
     return row ? { lotSize: row.lotSize, asOf: bhav.date } : undefined;
   }
 }

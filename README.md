@@ -72,6 +72,7 @@ Then just ask: *"Show me the NIFTY option chain"*.
 | *"How are FIIs positioned in index futures?"* | FII, DII, Pro and Client long/short/net in index futures and options, with the day's change |
 | *"I'm short NIFTY 26000 CE and 25500 PE, how am I doing?"* | Live P&L per leg, net Greeks, P&L if NIFTY moves ±1–5%, breakevens |
 | *"NIFTY futures basis and rollover?"* | Premium to spot, annualised carry, OI build-up and rollover by expiry |
+| *"SENSEX option chain, PCR and max pain?"* | Works for SENSEX and BANKEX from BSE's official end-of-day file (no free live BSE feed exists), IV solved from closing prices |
 | *"When is the next expiry?"* | Holiday-adjusted NSE/BSE expiry (NIFTY Tuesday, SENSEX Thursday) |
 
 Built for traders who'd otherwise juggle an options platform, a spreadsheet and a Black-Scholes calculator. It complements broker tools such as Sensibull or Opstra rather than replacing your broker.
