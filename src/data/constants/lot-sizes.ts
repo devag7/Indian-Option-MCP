@@ -23,15 +23,15 @@
  */
 // NSE index lots per the revision effective from the Jan 2026 series
 // (NIFTY 75→65, BANKNIFTY 35→30, FINNIFTY 65→60, MIDCPNIFTY 140→120).
-// BSE values (SENSEX, BANKEX) have not been re-verified.
+// BSE (BSE F&O bhavcopy of 14 Dec 2026): SENSEX 20 (25 from the Jan 2027 series), BANKEX 30.
 const INDEX_LOT_SIZES: Record<string, number> = {
   NIFTY: 65,
   BANKNIFTY: 30,
   FINNIFTY: 60,
   MIDCPNIFTY: 120,
   NIFTYNXT50: 25,
-  SENSEX: 10,
-  BANKEX: 15,
+  SENSEX: 20,
+  BANKEX: 30,
 } as const;
 
 // ---------------------------------------------------------------------------

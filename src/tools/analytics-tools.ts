@@ -217,9 +217,19 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
     async ({ symbol, legs }) => text(await positionReport(normSymbol(symbol), legs)),
   );
 
+  /** A leg as analyze_position takes it; `units` (broker rows) wins over `lots`. */
+  type ReportLeg = z.infer<typeof legSchema> & { units?: number };
+
   /** Value one underlying's legs: the body of analyze_position, shared with analyze_broker_positions. */
-  async function positionReport(sym: string, legs: z.infer<typeof legSchema>[]): Promise<string[]> {
+  async function positionReport(sym: string, legs: ReportLeg[]): Promise<string[]> {
     const lotSize = await resolveLotSize(sym);
+    // Each leg uses the lot of its own expiry: a revised lot (SENSEX 20, then 25 from Jan 2027) applies per series.
+    const lotCache = new Map<string, number>();
+    const lotAt = async (expiry: string): Promise<number> => {
+      if (!lotCache.has(expiry)) lotCache.set(expiry, await resolveLotSize(sym, expiry));
+      return lotCache.get(expiry)!;
+    };
+    const legLots: number[] = [];
     const base = await getChain(sym);
     const spot = base.underlyingValue;
     const now = Date.now();
@@ -254,7 +264,9 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
         const ratio = optChain?.expiryDate === expiry && optChain.ivUnderlying ? optChain.ivUnderlying / spot : undefined;
         const fair = (ratio ? spot * ratio : spot) * Math.exp(R * yearsUntil(expiry, now));
         if (ratio) futFromForward = true;
-        priced.push({ type: 'FUT', strike: 0, expiry, action: l.action, units: l.lots * lotSize, entryPrice: l.entry_price, currentPrice: fair, iv: 0, underlyingRatio: ratio });
+        const legLot = await lotAt(expiry);
+        legLots.push(legLot);
+        priced.push({ type: 'FUT', strike: 0, expiry, action: l.action, units: l.units ?? l.lots * legLot, entryPrice: l.entry_price, currentPrice: fair, iv: 0, underlyingRatio: ratio });
         continue;
       }
       if (l.strike === undefined) throw new Error(`${label}: options need a strike`);
@@ -280,23 +292,28 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
         notes.push(`${label} (${l.type} ${l.strike}): IV could not be solved from its price; used ${(iv * 100).toFixed(1)}% (${atm ? 'ATM IV' : 'default'}) for Greeks and scenarios.`);
       }
       if (price <= 0) notes.push(`${label} (${l.type} ${l.strike}): no traded price; marked at 0.`);
-      priced.push({ type: l.type, strike: l.strike, expiry: chain.expiryDate, action: l.action, units: l.lots * lotSize, entryPrice: l.entry_price, currentPrice: price, iv, ivAssumed, underlyingRatio: chain.ivUnderlying ? chain.ivUnderlying / spot : undefined });
+      const legLot = await lotAt(chain.expiryDate);
+      legLots.push(legLot);
+      priced.push({ type: l.type, strike: l.strike, expiry: chain.expiryDate, action: l.action, units: l.units ?? l.lots * legLot, entryPrice: l.entry_price, currentPrice: price, iv, ivAssumed, underlyingRatio: chain.ivUnderlying ? chain.ivUnderlying / spot : undefined });
     }
 
     const rep = analyzePosition(priced, spot, now, R);
+    const mixedLots = new Set(legLots).size > 1;
+    const deltaLot = mixedLots ? 0 : (legLots[0] ?? lotSize);
     const legLine = (x: (typeof rep.legs)[number], i: number) => {
       const l = x.leg;
       const name = l.type === 'FUT' ? `FUT ${l.expiry}` : `${l.type} ${l.strike} ${l.expiry}`;
       const iv = l.type === 'FUT' ? '' : ` | IV ${(l.iv * 100).toFixed(1)}%${l.ivAssumed ? '*' : ''}`;
-      return `  ${i + 1}. ${l.action === 'BUY' ? '🟢 BUY ' : '🔴 SELL'} ${formatNumber(l.units / lotSize, l.units % lotSize ? 2 : 0)} lot ${name}: entry ₹${formatNumber(l.entryPrice)} → now ₹${formatNumber(l.currentPrice)}${iv} | P&L ${formatCurrency(x.pnl)}`;
+      const legLot = legLots[i] ?? lotSize;
+      return `  ${i + 1}. ${l.action === 'BUY' ? '🟢 BUY ' : '🔴 SELL'} ${formatNumber(l.units / legLot, l.units % legLot ? 2 : 0)} lot ${name}: entry ₹${formatNumber(l.entryPrice)} → now ₹${formatNumber(l.currentPrice)}${iv} | P&L ${formatCurrency(x.pnl)}`;
     };
     const lines = [
-      `🧮 Position — ${sym} | spot ₹${formatNumber(spot)} | lot ${lotSize}${base.source === 'eod' ? ' | end-of-day prices' : ''}`,
+      `🧮 Position — ${sym} | spot ₹${formatNumber(spot)} | lot ${mixedLots ? `${[...new Set(legLots)].sort((a, b) => a - b).join(' / ')} by expiry` : (legLots[0] ?? lotSize)}${base.source === 'eod' ? ' | end-of-day prices' : ''}`,
       '',
       ...rep.legs.map(legLine),
       '',
       `Mark-to-market P&L: ${formatCurrency(rep.pnl)}`,
-      `Net delta ${signed(rep.delta, 1)} units (≈ ${signed(rep.delta / lotSize, 2)} lots of the underlying) | gamma ${signed(rep.gamma, 3)} per point`,
+      `Net delta ${signed(rep.delta, 1)} units${deltaLot ? ` (≈ ${signed(rep.delta / deltaLot, 2)} lots of the underlying)` : ''} | gamma ${signed(rep.gamma, 3)} per point`,
       `Theta ${formatCurrency(rep.theta)} per day | Vega ${formatCurrency(rep.vega)} per IV point`,
       '',
       `Spot move     Spot          P&L now          P&L at ${rep.nearestExpiry} expiry`,
@@ -341,7 +358,7 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
           const lotSize = await resolveLotSize(sym);
           const base = await getChain(sym);
           const listed = base.expiryDates.map((e) => { try { return expiryDateKey(e); } catch { return e; } });
-          const legs: z.infer<typeof legSchema>[] = [];
+          const legs: ReportLeg[] = [];
           const unresolved: string[] = [];
           const oddLots: string[] = [];
           // A compact symbol with two readings (NSE "YY MMM strike" or Angel One "DD MMM YY strike"):
@@ -358,7 +375,6 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
           };
           for (const raw of rows) {
             const p = await pickReading(raw);
-            if (Math.abs(p.quantity) % lotSize !== 0) oddLots.push(`${p.source}: quantity ${p.quantity} is not a multiple of the lot size ${lotSize}. It is read as units; if your broker shows lots, multiply by ${lotSize} first.`);
             let expiry: string | undefined;
             if (p.type === 'FUT') {
               expiry = `${p.year}-${String(p.month).padStart(2, '0')}-01`; // futures match on the month
@@ -367,12 +383,16 @@ export function registerAnalyticsTools(server: McpServer, getChain: GetChain): v
               if (!hit) { unresolved.push(`${p.source}: expiry ${p.day ? `${p.day}-` : ''}${p.month}-${p.year} is not in the listed ${sym} expiries (${listed.slice(0, 6).join(', ')})`); continue; }
               expiry = hit;
             }
+            // The lot of this leg's own series (futures: the nearest lot; the report applies the future's own).
+            const legLot = p.type === 'FUT' ? lotSize : await resolveLotSize(sym, expiry);
+            if (Math.abs(p.quantity) % legLot !== 0) oddLots.push(`${p.source}: quantity ${p.quantity} is not a multiple of the lot size ${legLot}. It is read as units; if your broker shows lots, multiply by ${legLot} first.`);
             legs.push({
               type: p.type,
               strike: p.type === 'FUT' ? undefined : p.strike,
               expiry,
               action: p.quantity > 0 ? 'BUY' : 'SELL',
-              lots: Math.abs(p.quantity) / lotSize,
+              lots: Math.abs(p.quantity) / legLot,
+              units: Math.abs(p.quantity),
               entry_price: p.averagePrice,
             });
           }

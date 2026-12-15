@@ -27,6 +27,8 @@ const CASES = [
   ['get_option_chain', { symbol: 'NIFTY', strike_range: 5 }],
   ['get_option_chain', { symbol: 'BANKNIFTY', strike_range: 3 }],
   ['get_option_chain', { symbol: 'RELIANCE', strike_range: 3 }],
+  ['get_option_chain', { symbol: 'SENSEX', strike_range: 3 }, { match: /official BSE F&O bhavcopy/ }],
+  ['get_expiry_dates', { symbol: 'SENSEX' }],
   ['get_option_chain', { symbol: 'NOTASYMBOL' }, { expectError: true }],
   ['get_option_chain', { symbol: 'NIFTY', expiry: '2020-01-02' }, { expectError: true }],
   ['get_expiry_dates', { symbol: 'NIFTY' }],

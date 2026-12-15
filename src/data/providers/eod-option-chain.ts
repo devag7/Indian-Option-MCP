@@ -81,7 +81,12 @@ function toLeg(r: FoBhavRow, spot: number, ivSpot: number, t: number): OptionDat
  * Build an option chain for `symbol` from a bhavcopy. `expiry` (YYYY-MM-DD)
  * defaults to the nearest expiry on or after the session date.
  */
-export function buildEodOptionChain(bhav: FoBhavcopy, symbol: string, expiry?: string): OptionChainData {
+export function buildEodOptionChain(
+  bhav: FoBhavcopy,
+  symbol: string,
+  expiry?: string,
+  exchange: 'NSE' | 'BSE' = 'NSE',
+): OptionChainData {
   const sym = symbol.toUpperCase().trim();
   const options = bhav.rows.filter(
     (r) => r.symbol === sym && (r.instrument === 'IDO' || r.instrument === 'STO') && r.optionType,
@@ -134,8 +139,11 @@ export function buildEodOptionChain(bhav: FoBhavcopy, symbol: string, expiry?: s
     forward: ivSpot * Math.exp(RISK_FREE_RATE * t),
     ivBasis: ivSpot !== spot ? 'forward' : 'spot',
     dataNote:
-      `End-of-day data for the ${bhav.date} session from the official NSE F&O bhavcopy ` +
-      '(live NSE API unavailable from this network). Prices are NSE closing prices; IV is computed from them' +
+      `End-of-day data for the ${bhav.date} session from the official ${exchange} F&O bhavcopy ` +
+      (exchange === 'BSE'
+        ? '(BSE has no free live option-chain feed). '
+        : '(live NSE API unavailable from this network). ') +
+      `Prices are ${exchange} closing prices; IV is computed from them` +
       (Math.abs(ivSpot - spot) > spot * 0.001
         ? `, against the put-call-parity level ${ivSpot.toFixed(2)} (option closes lag the underlying close of ${spot.toFixed(2)}).`
         : '.'),

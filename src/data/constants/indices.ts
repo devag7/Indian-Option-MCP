@@ -156,13 +156,13 @@ export const INDICES: readonly IndexInfo[] = Object.freeze([
     name: 'S&P BSE Sensex',
     exchange: 'BSE',
     hasWeeklyExpiry: true,
-    lotSize: 10,
+    lotSize: 20,
     strikeInterval: 100,
     constituents: 30,
     description:
       'India\'s oldest and most widely tracked equity index, comprising 30 ' +
       'of the largest and most actively traded stocks on the Bombay Stock Exchange.',
-    weeklyExpiryDay: 5, // Friday
+    weeklyExpiryDay: 4, // Thursday
   },
   {
     symbol: 'BANKEX',
@@ -170,7 +170,7 @@ export const INDICES: readonly IndexInfo[] = Object.freeze([
     name: 'S&P BSE Bankex',
     exchange: 'BSE',
     hasWeeklyExpiry: false,
-    lotSize: 15,
+    lotSize: 30,
     strikeInterval: 100,
     constituents: 10,
     description:

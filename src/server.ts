@@ -404,7 +404,7 @@ export function createServer(): McpServer {
       const chain = await getChain(symbol.toUpperCase(), expiry);
       const spot = chain.underlyingValue;
       const strikeInterval = getStrikeInterval(symbol.toUpperCase(), chain);
-      const lotSize = await resolveLotSize(symbol.toUpperCase());
+      const lotSize = await resolveLotSize(symbol.toUpperCase(), chain.expiryDate);
 
       // Find ATM strike
       const atmStrike = chain.rows.reduce((closest, row) =>
@@ -557,7 +557,7 @@ export function createServer(): McpServer {
     async ({ symbol, legs, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
       const spot = chain.underlyingValue;
-      const lotSize = await resolveLotSize(symbol.toUpperCase());
+      const lotSize = await resolveLotSize(symbol.toUpperCase(), chain.expiryDate);
 
       // Get real premiums from market data; refuse legs the chain cannot price.
       const missing: string[] = [];
@@ -702,7 +702,7 @@ export function createServer(): McpServer {
     },
     async ({ symbol, expiry }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
-      const lotSize = await resolveLotSize(symbol.toUpperCase());
+      const lotSize = await resolveLotSize(symbol.toUpperCase(), chain.expiryDate);
 
       const oiData = chain.rows
         .filter(r => r.CE || r.PE)
@@ -1160,7 +1160,7 @@ export function createServer(): McpServer {
     async ({ symbol, legs }) => {
       const chain = await getChain(symbol.toUpperCase());
       const spot = chain.underlyingValue;
-      const lotSize = await resolveLotSize(symbol.toUpperCase());
+      const lotSize = await resolveLotSize(symbol.toUpperCase(), chain.expiryDate);
 
       const margin = estimateMargin(legs, spot, lotSize);
 
