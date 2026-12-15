@@ -3,7 +3,8 @@
 <p align="center">
   <strong>An options desk for NSE F&amp;O inside your AI assistant.</strong><br/>
   Live option chains, Greeks, 34 strategies, OI &amp; max pain, IV vs realised volatility, all in plain English.<br/>
-  Free, open source, no API key, and it keeps working when NSE blocks your network.
+  Free, open source, no API key, and it keeps working when NSE blocks your network.<br/>
+  <sub>Built and maintained by <a href="https://me.devshipit.com">Dev Agarwalla</a>, a software engineer in Bangalore.</sub>
 </p>
 
 <p align="center">
@@ -489,6 +490,12 @@ Contributions are welcome! Here's how to get started:
 - 📊 Enhanced analytics (IV term structure, correlation analysis)
 - 🧪 Test coverage for engine modules
 - 📚 Documentation improvements
+
+---
+
+## 👤 Author
+
+Indian Option MCP is built and maintained by **[Dev Agarwalla](https://me.devshipit.com)** ([GitHub](https://github.com/devag7), [devshipit.com](https://devshipit.com)), a software engineer in Bangalore. Issues and pull requests are welcome.
 
 ---
 
