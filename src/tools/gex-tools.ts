@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import type { OptionChainData } from '../data/providers/base.provider.js';
 import { resolveLotSize } from '../data/lot-size.js';
+import { isBseSymbol } from '../data/providers/bse-archives.js';
 import { calculateMaxPain } from '../engine/max-pain.js';
 import { chainAsOfMs } from '../engine/forward.js';
 import { computeGex, pinCandidates } from '../engine/gex.js';
@@ -36,7 +37,7 @@ function normalise(symbol: string): string | null {
 const unsupported = (symbol: string) =>
   fail(
     `${symbol.toUpperCase()} is not supported: gex_levels and pin_risk cover ${SUPPORTED.join(' and ')}. ` +
-      (symbol.toUpperCase().trim() === 'SENSEX' ? 'SENSEX and BANKEX chains are end-of-day only (BSE has no free live feed), and these figures need live open interest.' : 'Single-stock chains are too thin for these figures to mean much.'),
+      (isBseSymbol(symbol) ? 'SENSEX and BANKEX chains are end-of-day only (BSE has no free live feed), and these figures need live open interest.' : 'Single-stock chains are too thin for these figures to mean much.'),
   );
 
 export function registerGexTools(server: McpServer, getChain: GetChain): void {
