@@ -176,7 +176,7 @@ jobs:
 
           ### Highlights
           - 🕐 **24/7 Availability** — Works even after market hours with automatic fallback
-          - 📊 **27 Tools** — Option chains, Greeks, 34 strategies, OI analysis, IV surface
+          - 📊 **36 Tools** — Option chains, GEX levels, broker positions, Greeks, 34 strategies, OI analysis, IV surface
           - 🆓 **Free** — No API keys, no subscriptions. MIT licensed.
           - ⚡ **Single-file bundle** — zero ESM resolution issues
 
