@@ -47,6 +47,7 @@ export const TOOL_METADATA: Record<string, ToolMeta> = {
   fii_dii_positioning: { title: 'FII / DII / Pro / Client positioning', openWorld: true },
   futures_analysis: { title: 'Futures basis, carry and rollover', openWorld: true },
   analyze_position: { title: 'Analyse an open position', openWorld: true },
+  analyze_broker_positions: { title: 'Analyse positions pasted from a broker', openWorld: true },
   gex_levels: { title: 'Gamma exposure levels', openWorld: true },
   pin_risk: { title: 'Expiry pin risk', openWorld: true },
 };

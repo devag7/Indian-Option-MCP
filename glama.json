@@ -53,7 +53,8 @@
     "futures_analysis",
     "analyze_position",
     "gex_levels",
-    "pin_risk"
+    "pin_risk",
+    "analyze_broker_positions"
   ],
   "categories": [
     "finance",
