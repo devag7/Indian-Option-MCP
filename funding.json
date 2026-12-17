@@ -1,0 +1,113 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "individual",
+    "role": "maintainer",
+    "name": "Dev Agarwalla",
+    "email": "hello@devshipit.com",
+    "description": "Software engineer in Bengaluru who builds and maintains open-source MCP servers and India-focused tools, including Indian-Option-MCP, linkedin-mcp and JantaHR.",
+    "webpageUrl": {
+      "url": "https://github.com/devag7"
+    }
+  },
+  "projects": [
+    {
+      "guid": "indian-option-mcp",
+      "name": "Indian Option MCP",
+      "description": "MCP server that brings live NSE option chains, Greeks, 34 option strategies, open interest, max pain and IV analytics into AI assistants such as Claude and Cursor. Free, no broker account needed.",
+      "webpageUrl": {
+        "url": "https://github.com/devag7/Indian-Option-MCP"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/devag7/Indian-Option-MCP"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "mcp",
+        "finance",
+        "options",
+        "nse",
+        "india",
+        "ai"
+      ]
+    },
+    {
+      "guid": "linkedin-mcp",
+      "name": "LinkedIn MCP",
+      "description": "MCP server for LinkedIn's official API, so AI assistants can draft and publish posts and read profile data.",
+      "webpageUrl": {
+        "url": "https://github.com/devag7/linkedin-mcp"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/devag7/linkedin-mcp"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "mcp",
+        "linkedin",
+        "ai"
+      ]
+    },
+    {
+      "guid": "jantahr",
+      "name": "JantaHR",
+      "description": "Open-source HR and payroll for Indian companies: PF, ESI, TDS, professional tax and LWF every month, with filing-ready files and web and Android apps.",
+      "webpageUrl": {
+        "url": "https://github.com/devag7/jantahr"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/devag7/jantahr"
+      },
+      "licenses": [
+        "spdx:AGPL-3.0-only"
+      ],
+      "tags": [
+        "hr",
+        "payroll",
+        "india",
+        "compliance"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://github.com/sponsors/devag7",
+        "description": "GitHub Sponsors, one-time or monthly."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "maintenance-year",
+        "status": "active",
+        "name": "One year of maintenance",
+        "description": "Covers a year of data-source upkeep as NSE and BSE change their archives, releases and fixes, docs, and hosting and API costs for Indian-Option-MCP and linkedin-mcp.",
+        "amount": 150000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "github-sponsors"
+        ]
+      },
+      {
+        "guid": "monthly-supporter",
+        "status": "active",
+        "name": "Monthly supporter",
+        "description": "Any amount, monthly, through GitHub Sponsors.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "monthly",
+        "channels": [
+          "github-sponsors"
+        ]
+      }
+    ]
+  }
+}
