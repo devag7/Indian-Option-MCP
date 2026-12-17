@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  ⭐ If this helps your trading research, <a href="https://github.com/devag7/Indian-Option-MCP">star the repo</a> so other traders can find it, and <a href="https://github.com/devag7">follow @devag7</a> for new tools.
+  ⭐ If this helps your trading research, <a href="https://github.com/devag7/Indian-Option-MCP">star the repo</a> so other traders can find it, <a href="https://github.com/devag7">follow @devag7</a> for new tools, and <a href="https://github.com/sponsors/devag7">sponsor its upkeep</a> if you rely on it.
 </p>
 
 <p align="center">
