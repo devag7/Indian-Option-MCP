@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-23
+
 ### Added
 - SENSEX and BANKEX option chains (end of day). Every chain tool (`get_option_chain`, `get_expiry_dates`, `get_spot_price`, `get_pcr`, `calculate_max_pain`, `highest_oi_strikes`, ...) now accepts them. Source is BSE's official F&O bhavcopy, because BSE's live API refuses scripted requests (403) and BSE has no free live option-chain feed; IV is solved from the closing prices like the NSE end-of-day fallback, and the output says it is end-of-day. BSE volume (units) is converted to contracts. Lot sizes are read per expiry, so SENSEX shows 20 now and 25 from the Jan 2027 series. `analyze_position` and `analyze_broker_positions` use the lot of each leg's own expiry. `gex_levels`, `pin_risk` and `analyze_broker_positions` still cover NSE only.
 
