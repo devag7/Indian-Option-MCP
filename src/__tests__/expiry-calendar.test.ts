@@ -45,8 +45,26 @@ describe('expiry rules (Sep 2025 onward)', () => {
 
   it('monthly NSE expiry is the last Tuesday', () => {
     expect(key(getNextExpiry('BANKNIFTY', false, d('2026-11-30')))).toBe('2026-12-29');
-    // 2027 list not bundled yet: fixed national holidays still apply (Republic Day)
+    // Republic Day (Tue 26 Jan 2027) moves the January monthly to Monday
     expect(key(getNextExpiry('NIFTY', false, d('2027-01-02')))).toBe('2027-01-25');
+  });
+
+  it('lists the 10 weekday closures of 2027 from NSE circular 179/2026', () => {
+    const h = holidaysForYear(2027);
+    expect(h).toHaveLength(10);
+    expect(h[0]).toBe('2027-01-26');
+    expect(h).toContain('2027-04-15'); // Shri Ram Navami
+    expect(h).toContain('2027-10-29'); // Diwali Laxmi Pujan (Muhurat only)
+    expect(h).not.toContain('2027-03-06'); // Mahashivratri falls on a Saturday
+    expect(isTradingDay(d('2027-03-22'))).toBe(false); // Holi
+    expect(isTradingDay(d('2027-03-23'))).toBe(true);
+  });
+
+  it('moves 2027 expiries that land on a holiday to the previous trading day', () => {
+    // Thu 15 Apr (Ram Navami) and Wed 14 Apr (Ambedkar Jayanti) are both shut
+    expect(key(getNextExpiry('SENSEX', true, d('2027-04-12')))).toBe('2027-04-13');
+    // Holi on Mon 22 Mar does not move that week's Tuesday NIFTY expiry
+    expect(key(getNextExpiry('NIFTY', true, d('2027-03-22')))).toBe('2027-03-23');
   });
 
   it('BANKNIFTY/FINNIFTY have no weeklies; weekly request falls back to monthly', () => {
