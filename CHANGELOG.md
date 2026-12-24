@@ -7,8 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-25
+
 ### Added
 - Trading costs in `calculate_payoff` and `custom_strategy`: P&L, max profit, max loss and breakevens are shown before and after STT, exchange transaction charges, the SEBI turnover fee, stamp duty, GST and an optional flat brokerage per order. Rates live in one dated table (`src/data/constants/trading-costs.ts`) with the official source of each; a rate that could not be confirmed is left out and the output says so. BSE transaction charges for SENSEX and BANKEX are not included yet.
+
+### Security
+- `hono` (pulled in by the MCP SDK) updated to 4.13.28 for GHSA-fchq-xxfc-3c5m.
+- Test runner `vitest` updated from 3.2.7 to 4.1.12, clearing advisories in `@vitest/mocker` and `tinypool`. These are development-only packages and were never in the published package.
+
+### Changed
+- The MCP Registry workflow waits up to 10 minutes for npm to serve a new version, then retries the publish up to 3 times, so a release no longer fails on npm's publishing delay.
 
 ## [1.6.0] - 2026-12-23
 
