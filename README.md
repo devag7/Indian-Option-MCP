@@ -119,7 +119,7 @@ Most NSE scrapers break after market hours, after NSE API changes, or on network
 | `custom_strategy` | Build custom multi-leg strategies with specific strikes |
 | `suggest_strategy` | Get strategy suggestions based on outlook & risk preference |
 | `list_strategies` | Browse all available strategies by category |
-| `calculate_payoff` | Payoff/P&L table at expiry across price scenarios |
+| `calculate_payoff` | Payoff/P&L table at expiry across price scenarios, before and after trading costs (STT, exchange charges, SEBI fee, stamp duty, GST, optional brokerage) |
 
 ### 📈 Open Interest Analysis
 | Tool | Description |

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Trading costs in `calculate_payoff` and `custom_strategy`: P&L, max profit, max loss and breakevens are shown before and after STT, exchange transaction charges, the SEBI turnover fee, stamp duty, GST and an optional flat brokerage per order. Rates live in one dated table (`src/data/constants/trading-costs.ts`) with the official source of each; a rate that could not be confirmed is left out and the output says so. BSE transaction charges for SENSEX and BANKEX are not included yet.
+
 ## [1.6.0] - 2026-12-23
 
 ### Added
