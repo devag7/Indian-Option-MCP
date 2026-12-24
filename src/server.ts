@@ -16,6 +16,8 @@ import { MemoryCache } from './data/cache/memory-cache.js';
 import { optionPrice, calculateGreeks } from './engine/black-scholes.js';
 import { calculateIV } from './engine/implied-volatility.js';
 import { calculatePayoffAtExpiry, findBreakevens } from './engine/payoff.js';
+import { buildCostModel, netOfCosts, todayIST, exchangeFor } from './engine/trading-costs.js';
+import { costLines } from './tools/cost-format.js';
 import { calculateMaxPain } from './engine/max-pain.js';
 import { calculatePCR } from './engine/pcr.js';
 import { analyzeOIDistribution, detectOIActivity } from './engine/oi-analysis.js';
@@ -543,7 +545,7 @@ export function createServer(): McpServer {
 
   server.tool(
     'custom_strategy',
-    'Price a multi-leg options position at strikes you choose on an NSE underlying, all legs in one expiry, using each leg\'s live LTP; returns net debit or credit per lot, max profit, max loss and breakevens at expiry. Use it for structures that are not in list_strategies. Use calculate_payoff instead when you already have the premiums, and analyze_position for a position you hold at known entry prices.',
+    'Price a multi-leg options position at strikes you choose on an NSE underlying, all legs in one expiry, using each leg\'s live LTP; returns net debit or credit per lot, max profit, max loss and breakevens at expiry, before and after trading costs. Use it for structures that are not in list_strategies. Use calculate_payoff instead when you already have the premiums, and analyze_position for a position you hold at known entry prices.',
     {
       symbol: z.string().trim().min(1).max(30).describe('NSE F&O underlying, e.g. NIFTY, BANKNIFTY, RELIANCE (case-insensitive)'),
       legs: z.array(z.object({
@@ -553,8 +555,9 @@ export function createServer(): McpServer {
         qty: z.number().int().positive().max(1000).default(1).describe('Number of lots for this leg (default 1)'),
       })).min(1).max(20).describe('Legs to price, 1 to 20; all use the same expiry'),
       expiry: z.string().trim().min(1).optional().describe('Expiry as DD-Mon-YYYY or YYYY-MM-DD; must be listed (see get_expiry_dates). Defaults to the nearest expiry.'),
+      brokerage_per_order: z.number().min(0).max(10000).optional().describe('Flat brokerage per executed order in ₹, e.g. 20; left out of the trading costs if not given'),
     },
-    async ({ symbol, legs, expiry }) => {
+    async ({ symbol, legs, expiry, brokerage_per_order }) => {
       const chain = await getChain(symbol.toUpperCase(), expiry);
       const spot = chain.underlyingValue;
       const lotSize = await resolveLotSize(symbol.toUpperCase(), chain.expiryDate);
@@ -594,6 +597,15 @@ export function createServer(): McpServer {
         `Max Loss: ${payoff.maxLoss === -Infinity ? 'Unlimited' : formatCurrency(payoff.maxLoss)}`,
         `Breakevens: ${payoff.breakevens.map(b => '₹' + formatNumber(b, 0)).join(', ') || 'N/A'}`,
       ];
+
+      const tradeDate = todayIST();
+      const costModel = buildCostModel(fullLegs, lotSize, {
+        exchange: exchangeFor(symbol),
+        tradeDate,
+        brokeragePerOrder: brokerage_per_order,
+      });
+      const net = netOfCosts(payoff, fullLegs, lotSize, costModel, findBreakevens);
+      lines.push(...costLines(costModel, net, tradeDate, brokerage_per_order !== undefined));
 
       return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
     }
@@ -651,7 +663,7 @@ export function createServer(): McpServer {
 
   server.tool(
     'calculate_payoff',
-    'Compute profit and loss at expiry, per lot, for option legs whose premiums you supply, across underlying prices from 15% below to 15% above spot_price, plus max profit, max loss and breakevens. Pure calculation, no market data, so it suits hypothetical trades and premiums you already know. To price the legs at live market prices, use custom_strategy.',
+    'Compute profit and loss at expiry, per lot, for option legs whose premiums you supply, across underlying prices from 15% below to 15% above spot_price, plus max profit, max loss and breakevens, before and after trading costs (STT, exchange charges, SEBI fee, stamp duty, GST and optional brokerage, at the dated official rates bundled with the server). Pure calculation, no market data, so it suits hypothetical trades and premiums you already know. To price the legs at live market prices, use custom_strategy.',
     {
       legs: z.array(z.object({
         type: z.enum(['CE', 'PE']).describe('CE = call, PE = put'),
@@ -662,8 +674,11 @@ export function createServer(): McpServer {
       })).min(1).max(20).describe('Option legs with the premiums you assume'),
       spot_price: z.number().positive().describe('Current underlying price; the payoff table spans ±15% around it'),
       lot_size: z.number().int().positive().describe('Shares per lot (see the lot_size tool)'),
+      exchange: z.enum(['NSE', 'BSE']).default('NSE').describe('Exchange the options trade on: NSE, or BSE for SENSEX and BANKEX (default NSE); sets the exchange charges'),
+      include_costs: z.boolean().default(true).describe('Also show the payoff after trading costs (default true)'),
+      brokerage_per_order: z.number().min(0).max(10000).optional().describe('Flat brokerage per executed order in ₹, e.g. 20; left out of costs if not given'),
     },
-    async ({ legs, spot_price, lot_size }) => {
+    async ({ legs, spot_price, lot_size, exchange, include_costs, brokerage_per_order }) => {
       // Add expiry field required by the payoff engine
       const legsWithExpiry = legs.map(l => ({ ...l, expiry: '' }));
       const payoff = calculatePayoffAtExpiry(
@@ -672,18 +687,38 @@ export function createServer(): McpServer {
         lot_size
       );
 
-      const lines = [
+      const header = [
         `📊 Payoff Analysis (per lot of ${lot_size})`,
         `Max Profit: ${payoff.maxProfit === Infinity ? 'Unlimited' : formatCurrency(payoff.maxProfit)}`,
         `Max Loss: ${payoff.maxLoss === -Infinity ? 'Unlimited' : formatCurrency(payoff.maxLoss)}`,
         `Breakevens: ${payoff.breakevens.map(b => '₹' + formatNumber(b, 0)).join(', ')}`,
         '',
-        'Price     │ P&L',
-        '──────────┼──────────',
-        ...payoff.data
-          .filter((_, i) => i % 3 === 0) // show every 3rd point
-          .map(p => `₹${formatNumber(p.underlyingPrice, 0).padStart(8)} │ ${p.pnl >= 0 ? '+' : ''}${formatCurrency(p.pnl)}`),
       ];
+      const signed = (v: number) => `${v >= 0 ? '+' : ''}${formatCurrency(v)}`;
+      let lines: string[];
+      if (include_costs) {
+        const tradeDate = todayIST();
+        const model = buildCostModel(legs, lot_size, { exchange, tradeDate, brokeragePerOrder: brokerage_per_order });
+        const net = netOfCosts(payoff, legs, lot_size, model, findBreakevens);
+        lines = [
+          ...header,
+          'Price     │ P&L          │ After costs',
+          '──────────┼──────────────┼─────────────',
+          ...net.data
+            .filter((_, i) => i % 3 === 0) // show every 3rd point
+            .map(p => `₹${formatNumber(p.underlyingPrice, 0).padStart(8)} │ ${signed(p.gross).padEnd(12)} │ ${signed(p.net)}`),
+          ...costLines(model, net, tradeDate, brokerage_per_order !== undefined),
+        ];
+      } else {
+        lines = [
+          ...header,
+          'Price     │ P&L',
+          '──────────┼──────────',
+          ...payoff.data
+            .filter((_, i) => i % 3 === 0) // show every 3rd point
+            .map(p => `₹${formatNumber(p.underlyingPrice, 0).padStart(8)} │ ${signed(p.pnl)}`),
+        ];
+      }
 
       return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
     }
