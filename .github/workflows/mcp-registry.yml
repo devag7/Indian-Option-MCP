@@ -55,8 +55,29 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # The release job finishes before npm serves the new version everywhere,
+      # and the Registry rejects a version npm does not show yet (this failed
+      # the first 1.5.0 and 1.6.0 runs). Wait for npm, then retry the publish.
+      - name: Wait until npm serves this version
+        if: steps.plan.outputs.present == 'false'
+        run: |
+          v=$(node -p "require('./server.json').version")
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null "https://registry.npmjs.org/indian-option-mcp/$v"; then
+              echo "npm serves $v (check $i)"; exit 0
+            fi
+            echo "npm does not serve $v yet (check $i of 30); waiting 20s"
+            sleep 20
+          done
+          echo "npm still does not serve $v after 10 minutes"; exit 1
+
       - name: Publish
         if: steps.plan.outputs.present == 'false'
         run: |
           ./mcp-publisher login github-oidc
-          ./mcp-publisher publish server.json
+          for i in 1 2 3; do
+            ./mcp-publisher publish server.json && exit 0
+            echo "Publish attempt $i failed; retrying in $((i * 60))s"
+            sleep $((i * 60))
+          done
+          exit 1
