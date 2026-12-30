@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "indian-options": { "command": "npx", "args": ["-y", "indian-option-mcp@latest"] }
+  }
+}

@@ -1,11 +1,16 @@
 <h1 align="center">🇮🇳 Indian Option MCP</h1>
 
 <p align="center">
-  <strong>An options desk for NSE F&amp;O inside your AI assistant.</strong><br/>
+  <strong>NSE's own MCP has no option chain. This one does.</strong><br/>
   Live option chains, Greeks, 34 strategies, OI &amp; max pain, IV vs realised volatility, all in plain English.<br/>
   Free, open source, no API key, and it keeps working when NSE blocks your network.<br/>
   <sub>Built and maintained by <a href="https://me.devshipit.com">Dev Agarwalla</a>, a software engineer in Bangalore.</sub>
 </p>
+
+<!-- The 15 second clip goes here, straight under the line above. Record it during market hours with
+     scripts/record-demo.tape (steps are in that file), then uncomment and put the recording date and time in the alt text:
+<p align="center"><img src="docs/demo.gif" alt="Claude answering a NIFTY max pain question from the live option chain, recorded DATE TIME IST" width="900" /></p>
+-->
 
 <p align="center">
   <a href="https://www.npmjs.com/package/indian-option-mcp"><img src="https://img.shields.io/npm/v/indian-option-mcp?style=flat-square&color=CB3837" alt="npm" /></a>
@@ -313,6 +318,8 @@ All **34** pre-built strategies, ready to deploy with live market prices:
 ---
 
 ## 🧩 Using Alongside Other MCP Servers
+
+NSE runs two MCP servers of its own, Bhavcopy and CM Market Live, with 43 tools between them for cash-market prices, indices, bonds and corporate actions. When I went through them on 30 December 2026, none gave an option chain, open interest, strikes, expiries or Greeks, so the two sit well together: NSE's for stocks and indices, this one for options.
 
 Every tool here is self-contained: NSE live data, NSE archives, analytics and strategy maths need no other server. It also runs alongside other market-data MCP servers in Claude Desktop (tool names don't collide), for example a cash-market NSE server for live gainers/losers and market breadth, or a broker server for your positions. Add each as its own entry under `mcpServers`:
 
